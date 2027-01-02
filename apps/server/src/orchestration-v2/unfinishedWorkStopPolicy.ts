@@ -1,19 +1,33 @@
-import type { ThreadIncrementProgress } from "@specweave-studio/contracts";
-import { reportWaitReason } from "@specweave-studio/shared/reportDocument";
+import {
+  boundIncrementNumber,
+  extractNamedIncrementNumbers,
+  normalizeApostrophes,
+} from "./unfinishedWorkReplyAdmission.ts";
+
+export {
+  boundIncrementNumber,
+  detectUnfinishedWorkAdmission,
+  EXPLICIT_PREMATURE_STOP,
+  extractNamedIncrementNumbers,
+  hasExplicitPrematureStop,
+  isEligibleIncrementOwnerSibling,
+  normalizeApostrophes,
+  PUBLICATION_HOLD_PATTERN,
+  replyAcknowledgesStopOrPause,
+  replyAsksUserOrNeedsApproval,
+  replyStatesExternalWaitOrOwnership,
+  REQUESTED_STOP_ACKNOWLEDGMENT,
+  resolveSiblingIncrementOwnership,
+  stripNonProseForAdmission,
+  unfinishedWorkContinuationPrompt,
+  type IncrementSiblingShellSlice,
+  type UnfinishedWorkAdmission,
+} from "./unfinishedWorkReplyAdmission.ts";
 
 // Pure text-classification rules for user stop/pause requests, scope limits,
 // task-scoped assignments, task exclusions, publication holds, side questions,
-// read-only review requests, brief acknowledgment replies, and resume/new-work
-// directives used by `unfinishedWorkContinuation.ts`.
-
-export function normalizeApostrophes(text: string): string {
-  return text
-    .replaceAll(/[\u2018\u2019]/gu, "'")
-    .replaceAll(/[ \t]+\r?\n/gu, "\n")
-    .replaceAll(/\r?\n[ \t]+/gu, "\n")
-    .replaceAll(/\n{3,}/gu, "\n\n")
-    .replaceAll(/[ \t]{2,}/gu, " ");
-}
+// read-only review requests, and resume/new-work directives used by
+// `unfinishedWorkContinuation.ts`.
 
 const STANDALONE_WAIT_OR_STOP =
   /^\s*(?:(?:ok(?:ay)?|no|nope|nah|actually|thanks|thank\s+you|alright|all\s+right|good|great|hey|hi|pls|plz|please|ah|oh|uh|um|yo|sorry|excuse\s+me)[\s,!.:—–-]+)*(?:wait|hold(?:\s+(?:on|off|it|up|there))?|stop|pause|halt|cancel|abort|enough|quit|stand\s+down|stay\s+put|sit\s+tight|hold\s+your\s+horses|never\s*mind|not\s+(?:yet|now|today)|(?:finish|end)\s+here|no\s+more(?:\s+for\s+(?:now|today|tonight))?|cut\s+(?:it|this|that)\s+here|hands\s+off|step\s+back|back\s+off|cease|disengage|freeze|time\s*out|take\s+a\s+(?:break|pause|breather|rest|step\s+back)|wrap\s+(?:it\s+)?up|do\s+nothing(?:\s+(?:else|more|further|for\s+(?:now|today|tonight)))?|(?:commit|save|stash|push)(?:\s+and\s+(?:commit|save|stash|push))?\s+(?:what\s+(?:you(?:'ve|\s+have)|is\s+done|we\s+have)|your\s+(?:current\s+)?(?:work|changes|progress|wip)|the\s+wip)|(?:drop|park|kill|forget|scratch|end|abandon|shelve|scrap|disregard|call\s+off)\s+(?:it|this(?:\s+one)?|that(?:\s+one)?|here|now)(?:\s+for\s+(?:now|today))?|no\s+longer\s+(?:needed|required|necessary|wanted)|(?:we|i)\s+(?:don't|do\s+not)\s+need\s+(?:this|it|that)|i\s+changed\s+my\s+mind|leave\s+(?:it|this|that)(?:\s+(?:there|here|alone|be|as[- ]is|for\s+(?:now|today)))?|belay\s+that|(?:(?:we(?:'re|\s+are)|i(?:'m|\s+am)|all)\s+(?:done|finished)(?:\s+for\s+(?:now|today|tonight))?|(?:done|finished)\s+for\s+(?:now|today|tonight))|стоп|пауза|хватит|достаточно|останови(?:сь|те)?|отмен(?:а|и|ите|ить)|не\s+(?:надо|нужно)|брось(?:те)?|забей(?:те)?)(?:[\s,!.:—–-]+(?:pls|plz|please|thanks|thank\s+you))?\s*[.!—–-]*$/iu;
@@ -73,7 +87,7 @@ const EXPLICIT_LIFT_PUBLICATION_HOLD = new RegExp(
 
 // Russian stop, negation, handoff, and scope-limit phrases anywhere in a message.
 const RUSSIAN_STOP_OR_SCOPE_LIMIT =
-  /(?:^|[^\p{L}\p{N}_])(?:стоп|пауза|хватит|достаточно|останови(?:сь|те)?|прекрати(?:те)?|подожди(?:те)?|отмен(?:а|и|ите|ить)|не\s+(?:надо|нужно)|брось(?:те)?|забей(?:те)?|не\s+(?:продолжай(?:те)?|делай(?:те)?(?:\s+(?:дальше|больше|ничего|остальное|t-\d+|задач[уа]\s+\d+))?|начинай(?:те)?|(?:трогай(?:те)?|меняй(?:те)?)(?=\s*(?:$|[.,!?;—–-](?=$|\s|["')\]])|(?:ничего|код|файлы|остальное|всё|все|это|инкремент|t-\d+|задач[уа]\s+\d+)(?=$|[^\p{L}\p{N}_]))))|больше\s+(?:ничего|не\s+надо|не\s+нужно|не\s+делай(?:те)?)|только\s+(?:t-\d+|задач[уа]\s+\d+|план|анализ|ревью|проверь|проверка|посмотри)|дальше\s+я\s+сам(?:а)?|я\s+(?:дальше\s+)?сам(?:а)?|на\s+(?:сегодня|этом|сейчас)\s+(?:всё|все)|(?:всё|все)\s+на\s+(?:сегодня|этом|сейчас)|на\s+этом\s+(?:достаточно|хватит|стоп)|и\s+(?:всё|все)(?=\s*(?:$|[.,!?;—–-](?=$|\s|["')\]]))))(?=$|[^\p{L}\p{N}_])/iu;
+  /(?:^|[^\p{L}\p{N}_])(?:стоп|пауза|хватит|достаточно|останови(?:сь|те)?|прекрати(?:те)?|подожди(?:те)?|отмен(?:а|и|ите|ить)|не\s+(?:надо|нужно)|брось(?:те)?|забей(?:те)?|не\s+(?:продолжай(?:те)?|работай(?:те)?(?:\s+(?:дальше|больше))?|делай(?:те)?(?:\s+(?:дальше|больше|ничего|остальное|t-\d+|задач[уа]\s+\d+))?|начинай(?:те)?|(?:трогай(?:те)?|меняй(?:те)?)(?=\s*(?:$|[.,!?;—–-](?=$|\s|["')\]])|(?:ничего|код|файлы|остальное|всё|все|это|инкремент|t-\d+|задач[уа]\s+\d+)(?=$|[^\p{L}\p{N}_]))))|больше\s+(?:ничего|не\s+надо|не\s+нужно|не\s+делай(?:те)?)|только\s+(?:t-\d+|задач[уа]\s+\d+|план|анализ|ревью|проверь|проверка|посмотри)|дальше\s+(?:я\s+сам(?:а)?|не\s+(?:надо|нужно|работай(?:те)?|делай(?:те)?|продолжай(?:те)?))|я\s+(?:дальше\s+)?сам(?:а)?|на\s+(?:сегодня|этом|сейчас)\s+(?:всё|все)|(?:всё|все)\s+на\s+(?:сегодня|этом|сейчас)|на\s+этом\s+(?:достаточно|хватит|стоп)|и\s+(?:всё|все)(?=\s*(?:$|[.,!?;—–-](?=$|\s|["')\]]))))(?=$|[^\p{L}\p{N}_])/iu;
 
 // Edits scoped to the plan/spec/doc itself that stay within a plan-only or read-only limit.
 const PLAN_OR_DOC_ONLY_EDIT =
@@ -112,11 +126,17 @@ function collapseHorizontalWhitespace(text: string): string {
   return text.replaceAll(/[^\S\n]+/gu, " ").replaceAll(/[ \t]*\n[ \t]*/gu, "\n");
 }
 
+const PUBLICATION_HOLD_FAST_HINT =
+  /\b(?:publish|publication|post|upload|deploy|releas|ship|merg|push|submit|announc|live|broadcast|shar|send|hold)\w*\b/iu;
+
 export function stripPublicationHoldClauses(text: string): {
   readonly text: string;
   readonly hasPublicationHold: boolean;
   readonly actions: ReadonlySet<PublicationHoldAction>;
 } {
+  if (!PUBLICATION_HOLD_FAST_HINT.test(text)) {
+    return { text: text.trim(), hasPublicationHold: false, actions: new Set() };
+  }
   let hasPublicationHold = false;
   const actions = new Set<PublicationHoldAction>();
   const remaining = collapseHorizontalWhitespace(
@@ -138,10 +158,10 @@ export function stripPublicationHoldClauses(text: string): {
 // never look like sentence endings.
 const NEGATED_STOP_OR_WHOLE_WORK = new RegExp(
   [
-    "\\b(?:(?:do\\s+not|don'?t|never)\\s+(?:(?:continue|resume|unpause|proceed|go\\s+on|go\\s+ahead|go\\s+(?:any\\s+)?further|carry\\s+on|keep\\s+going)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:yet|now|here|for\\s+(?:now|today)|until|before|tomorrow|later|with\\s+(?:the\\s+rest|t-\\d+|task\\s+\\d+|it|this|more|further))\\b))|do\\s+(?:anything(?:\\s+(?:else|further))?|more|further|the\\s+rest|any\\s+(?:other|more|further)\\s+(?:work|tasks?|changes?|edits?))(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:on\\s+(?:this|it|that|the\\s+(?:increment|pr|branch|task))|yet|now|here|for\\s+(?:",
+    "\\b(?:(?:do\\s+not|don'?t|never)\\s+(?:(?:continue|resume|unpause|proceed|go\\s+on|go\\s+ahead|go\\s+(?:any\\s+)?further|carry\\s+on|keep\\s+going)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:yet|now|here|for\\s+(?:now|today)|until|before|tomorrow|later|with\\s+(?:the\\s+rest|t-\\d+|task\\s+\\d+|it|this|more|further))\\b))|do\\s+(?:anything(?:\\s+(?:else|further))?|any\\s*more|more|further|the\\s+rest|any\\s+(?:other|more|further)\\s+(?:work|tasks?|changes?|edits?))(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:on\\s+(?:this|it|that|the\\s+(?:increment|pr|branch|task))|yet|now|here|for\\s+(?:",
     "now|today|tonight)|until|before)\\b))|make\\s+(?:any\\s+)?(?:code\\s+|other\\s+|further\\s+|more\\s+)?changes(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:yet|now|here|for\\s+(?:now|today)|until|before)\\b))|(?:implement|start|begin|touch|edit|modify|change|write|work\\s+on|run|build|finish|complete)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:yet|now|here|for\\s+(?:now|today)|until|before)\\b|\\s+(?:the\\s+code|any\\s+code|anything(?:\\s+(?:else|further))?|any\\s+files?|the\\s+rest|all|everything|the\\s+increment|it|this|more",
-    "|further|t-\\d+|task\\s+\\d+|the\\s+next\\s+task)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:yet|now|here|for\\s+(?:now|today)|any\\s*more|anymore|further|any\\s+further|longer|any\\s+longer|until|before)\\b)))))|i\\s+(?:don'?t|do\\s+not)\\s+want\\s+you\\s+to\\s+(?:continue|resume|unpause|proceed|go\\s+on|go\\s+ahead|carry\\s+on|keep\\s+going|work\\s+on\\s+(?:this|it|the\\s+rest)|finish|complete|implement|start)\\b|no\\s+need\\s+to\\s+(?:continue|resume|unpause|proceed|go\\s+on|go\\s+ahead|carry\\s+on|keep\\s+going|do\\s+(?:mor",
-    "e|anything(?:\\s+else)?|the\\s+rest)|finish|complete|work\\s+on\\s+(?:this|it|the\\s+rest))\\b|i(?:'ll|\\s+will)\\s+(?:tell|let)\\s+you\\s+(?:know\\s+)?when\\s+to\\s+(?:continue|resume|proceed|go\\s+ahead|go\\s+on|start|work)\\b|(?:continue|resume|proceed|go\\s+ahead|carry\\s+on|keep\\s+going)\\s+(?:tomorrow|later|tonight|next\\s+week|on\\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|when\\s+i\\s+(?:say|tell|ask|am\\s+back|return)|after\\s+i\\b|only\\s+(?:when|if|after)\\b))",
+    "|further|t-\\d+|task\\s+\\d+|the\\s+next\\s+task)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:yet|now|here|for\\s+(?:now|today)|any\\s*more|anymore|further|any\\s+further|longer|any\\s+longer|until|before)\\b)))))|i\\s+(?:don'?t|do\\s+not)\\s+want\\s+you\\s+to\\s+(?:continue|resume|unpause|proceed|go\\s+on|go\\s+ahead|carry\\s+on|keep\\s+going|work\\s+on\\s+(?:this|it|the\\s+rest)|finish|complete|implement|start)\\b|(?:no\\s+need|(?:you\\s+)?(?:don'?t|do\\s+not)\\s+need)\\s+to\\s+(?:continue|resume|unpause|proceed|go\\s+on|go\\s+ahead|carry\\s+on|keep\\s+(?:going|working)|do\\s+(?:any\\s*mor",
+    "e|more|anything(?:\\s+else)?|the\\s+rest)|finish|complete|work(?:\\s+on\\s+(?:this|it|the\\s+rest))?)\\b|i(?:'ll|\\s+will)\\s+(?:tell|let)\\s+you\\s+(?:know\\s+)?when\\s+to\\s+(?:continue|resume|proceed|go\\s+ahead|go\\s+on|start|work)\\b|(?:continue|resume|proceed|go\\s+ahead|carry\\s+on|keep\\s+going)\\s+(?:tomorrow|later|tonight|next\\s+week|on\\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|when\\s+i\\s+(?:say|tell|ask|am\\s+back|return)|after\\s+i\\b|only\\s+(?:when|if|after)\\b))",
   ].join(""),
   "iu",
 );
@@ -189,8 +209,8 @@ const MID_MESSAGE_STOP_OR_SCOPE_LIMIT = new RegExp(
 const HANDOFF_OR_DEFER_ANYWHERE = new RegExp(
   [
     "\\b(?:(?:i(?:'ll|\\s+will|'m\\s+going\\s+to|\\s+am\\s+going\\s+to|\\s+can)|let\\s+me|i(?:'d|\\s+would)\\s+rather)\\s+(?:take\\s+(?:it|this|over)|handle\\s+(?:it|this|the\\s+rest)|do\\s+(?:the\\s+rest|(?:it|this)\\s+myself)|finish\\s+(?:the\\s+rest|(?:it|this|that)(?:\\s+(?:myself|from\\s+here))?)|complete\\s+(?:the\\s+rest|(?:it|this|that)(?:\\s+(?:myself|from\\s+here))?)|(?:continue|resume)\\s+(?:it|this)\\s+myself|take\\s+care\\s+of\\s+(?:it|this|the\\s+rest)|pick\\s+(?:it|this)\\s+up\\s+from\\s+here)|(?:i(?:'ve|\\s+have)?\\s+got|take|taking)\\s+(?:it|this)",
-    "\\s+from\\s+here|i(?:'m|\\s+am)\\s+taking\\s+over|no\\s+(?:more|further)\\s+(?:work|tasks?|changes?|edits?|steps?)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:on\\s+(?:this|it)|here|for\\s+(?:now|today|tonight)|needed|required|please|pls|plz|thanks|thank\\s+you)\\b))|(?<!\\b(?:when|once|after|until|before|if|as\\s+soon\\s+as)\\s+)(?:we|you)(?:'re|\\s+are)\\s+(?:done|finished|good|all\\s+set)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:here|for\\s+(?:now|today|tonight)|with\\s+(?:this|it)|thanks|thank\\s+you)\\b))|that(?:'s|\\s+is|\\s+will\\s+be)\\s+all(?:\\s+(?:i|we)\\s+need)?(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:for\\s+(?:now|today|tonight)|thanks|thank\\s+you)\\b))|(?:skip|drop|forget|defer|postpone|shelve|park)\\s+the\\s+rest|leave\\s+(?:",
-    "(?:the\\s+|this\\s+|that\\s+)?(?:work|task|increment(?:\\s+\\d{4}[a-z]?)?|pr|pull\\s+request|rest)|it|this|that)\\s+(?:to|for)\\s+(?:me|myself|another|someone|[a-z]+)|no\\s+longer\\s+(?:needed|required|necessary|wanted)|(?:we|i)\\s+(?:don't|do\\s+not)\\s+need\\s+(?:this|it|that)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:any\\s*more|anymore|now|either)\\b))|i\\s+changed\\s+my\\s+mind|(?<!\\b(?:do\\s+not|don't|never|no\\s+need\\s+to|(?:do\\s+not|don't)\\s+need\\s+to|without(?:\\s+having)?\\s+to)\\s+)(?:let\\s+me\\s+(?:review|ch",
+    "\\s+from\\s+here|i(?:'m|\\s+am)\\s+taking\\s+over|no\\s+(?:more|further)\\s+(?:work|tasks?|changes?|edits?|steps?)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:on\\s+(?:this|it)|here|for\\s+(?:now|today|tonight)|needed|required|please|pls|plz|thanks|thank\\s+you)\\b))|(?<!\\b(?:when|once|after|until|before|if|as\\s+soon\\s+as)\\s+)(?:we|you)(?:'re|\\s+are)\\s+(?:done|finished|good|all\\s+set)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:here|for\\s+(?:now|today|tonight)|with\\s+(?:this|it)|thanks|thank\\s+you)\\b))|that(?:'s|\\s+is|'ll\\s+be|\\s+will\\s+be)\\s+all(?:\\s+(?:i|we)\\s+need)?(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:for\\s+(?:now|today|tonight)|thanks|thank\\s+you)\\b))|(?:skip|drop|forget|defer|postpone|shelve|park)\\s+the\\s+rest|leave\\s+(?:",
+    "(?:the\\s+|this\\s+|that\\s+)?(?:work|task|increment(?:\\s+\\d{4}[a-z]?)?|pr|pull\\s+request|rest)|it|this|that)\\s+(?:to|for)\\s+(?:me|myself|another|someone|[a-z]+)|no\\s+longer\\s+(?:needed|required|necessary|wanted)|(?:we|i)\\s+(?:don't|do\\s+not)\\s+need\\s+(?:this|it|that)(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:any\\s*more|anymore|now|either)\\b))|i\\s+changed\\s+my\\s+mind|(?<!\\b(?:do\\s+not|don't|never|no\\s+need\\s+to|(?:do\\s+not|don't)\\s+need\\s+to|without(?:\\s+having)?\\s+to)\\s+)(?:(?:let\\s+me|i\\s+(?:want|need|would\\s+like|'d\\s+like)\\s+to)\\s+(?:review|ch",
     "eck|look(?:\\s+at)?|inspect|verify|test|approve|sign\\s+off|think|decide)(?:\\s+(?:it|this|that|first))?(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:first|before|and\\s+(?:then\\s+)?i(?:'ll|\\s+will)|then\\s+i(?:'ll|\\s+will))\\b))|(?:check(?:\\s+in)?|confirm|sync)\\s+with\\s+me\\s+before|(?:show|send|give)\\s+me\\b[^.!?\\n]{0,40}\\bbefore\\s+(?:you|we)\\s+(?:continue|proceed|resume|go\\s+(?:on|ahead)|implement|make\\s+(?:any\\s+)?changes|edit|modify)|(?:ask\\s+me|get\\s+my\\s+(?:ok|okay|approval|sign[- ]?off|r",
     "eview))\\s+before|wait\\s+for\\s+my\\s+(?:review|approval|go-?ahead|ok|okay|confirmation|feedback|input|signal)|(?:come\\s+back|return|report(?:ing)?\\s+back|check(?:ing)?\\s+(?:in|back)|sync(?:ing)?|confirm(?:ing)?)\\s+(?:to|with)\\s+me(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:when|after|before|once|first|for|so|and|then|please|pls|plz)\\b))|(?<!\\b(?:keep\\s+going|continue|continuing|work|working|run|running|proceed|proceeding|implement|implementing|build|building|execute|executing)\\b[^.,!?;\u2014\u2013\n]{0,40})until\\s+i\\s+(?:get\\s+back|am\\s+back|'m\\s+back|return|say(?:\\s+so)?|tell\\s+you|confirm|approve|review|check|sign\\s+off|give\\s+(?:you\\s+)?the\\s",
     "+go-?ahead)|(?:hand|pass|give|turn|assign)\\s+(?:it|this|that|the\\s+(?:rest|work|task|increment|pr|pull\\s+request|branch))\\s+(?:(?:over|off)\\s+)?to\\s+(?:(?:the|a|an)\\s+)?(?!(?:the|a|an|review(?:er)?s?|qa|ci|testing|tests|lint|staging|prod(?:uction)?|build|verification|verify|merge|deploy(?:ment)?|release(?:\\s+train)?|specweave|persi|coordinator|parent|orchestrator|claude|codex|opus|sonnet|gemini|antigravity|copilot|agent|worker|bot|pipeline|train|queue)\\b)(?:another|someone|[a-z]+)(?![^.!?\\n]{0,40}\\b(?:for\\s+(?:a\\s+|an\\s+|code\\s+|independent\\s+|cross[- ]?family\\s+|final\\s+)?review|(?:when|once|after)\\s+(?:(?:you(?:'re|\\s+are)|it(?:'s|\\s+is))\\s+)?(?:done|finished|complete|completed|ready|merged))\\b)|(?:the\\s+rest|remaining\\s+(?:tasks?|work|items?)|this|it|that|t-\\d+|task\\s+\\d+)\\s+can\\s+wait|(?:(?:we|i)(?:'ll|\\s+will|\\s+can)|(?:we(?:'re|\\s+are)|i(?:'m|\\s+am))\\s+going\\s+to|let's|lets)\\s+(?:do|finish|complete|handle|tackle|pick\\s+up|get\\s+to|work\\s+on|run|execute|implement|take|start|continue)\\s+(?:the\\s+rest|it|this|that|the\\s+remaining(?:\\s+(?:tasks?|work|items?))?|(?:the\\s+)?increment(?:\\s+#?\\d{4,}[a-z]?(?:-[a-z0-9-]+)?)?|the\\s+other\\s+(?:tasks?|parts?|items?))\\s+(?:later|tomorrow|tonight|another\\s+(?:day|time|session|pr|increment|thread)|next\\s+(?:week|sprint|time|session|pr|increment)|separately|elsewhere|myself|ourselves|in\\s+(?:a\\s+|an\\s+|another\\s+|the\\s+next\\s+)?(?:new\\s+|separate\\s+|follow[- ]?up\\s+|later\\s+|future\\s+)?(?:increment|pr|pull\\s+request|task|ticket|issue|sprint|session|pass|round|thread|branch|lane|chat|window|workspace|worktree)\\b|on\\s+(?:monday|t",
@@ -362,7 +382,15 @@ const EXCLUDED_TASK_PATTERNS: ReadonlyArray<RegExp> = [
 // (never incidental reference mentions like "Use the schema from T-03").
 const ASSIGNED_TASK_PATTERNS: ReadonlyArray<RegExp> = [
   new RegExp(
-    `\\b(?:implement|do|finish|complete|work\\s+(?:on|through)|(?:go|run|step|push)\\s+through|handle|fix|run|tackle|take|build|start|begin|continue(?:\\s+with)?|resume(?:\\s+with)?|proceed(?:\\s+with)?|pick\\s+up|add|also|plus|focus\\s+on|scope(?:d)?\\s+to|assign(?:ed)?\\s+to|your\\s+tasks?\\s+(?:is|are))\\s+(?:(?:only|just)\\s+)?(${TASK_LIST_PATTERN})`,
+    `\\b(?:implement|do|finish|complete|work\\s+(?:on|through)|(?:go|run|step|push)\\s+through|handle|fix|run|tackle|take|build|start|begin|continue(?:\\s+with)?|resume(?:\\s+with)?|proceed(?:\\s+with)?|pick\\s+up|add|also|plus|focus\\s+on|scope(?:d)?\\s+to|assign(?:ed)?\\s+to|(?:your|my|this\\s+thread(?:'s)?)\\s+(?:tasks?|scope|lane|part|slice|assignment)\\s+(?:is|are))\\s+(?:(?:only|just)\\s+)?(${TASK_LIST_PATTERN})`,
+    "giu",
+  ),
+  new RegExp(
+    `\\b(?:(?:increment|inc)\\s+#?\\d{4,}[a-z]?(?:-[a-z0-9-]+)*|\\d{4,}[a-z]?-[a-z0-9-]+|(?:implement|do|finish|complete|work\\s+on|handle|fix|run|tackle|take|build|start|begin|continue|resume|proceed\\s+with|pick\\s+up)\\s+#?\\d{4,}[a-z]?)(?:\\s*[:,—–-]\\s*|\\s*[(\\[]\\s*|\\s*,\\s*|\\s+)(?:(?:only|just|scope(?:d)?\\s+to|for|covering|including|specifically|namely|targeting|tasks?|items?)\\s*[:,—–-]?\\s*)*(${TASK_LIST_PATTERN})`,
+    "giu",
+  ),
+  new RegExp(
+    `(?:^|[\\n.!?;—–-]\\s*)(?:(?:assigned|your|my\\s+assigned|target|in[- ]scope|active|selected)\\s+)?(?:tasks?|scope|items?)\\s*[:—–-]\\s*(${TASK_LIST_PATTERN})`,
     "giu",
   ),
   new RegExp(
@@ -508,10 +536,14 @@ const POST_COMPLETION_HANDOFF_CLAUSE =
 
 function stripFinishLineThenStop(text: string): string {
   let result = text;
-  const hasScopedTasks = extractAssignedIncrementTaskKeys(result).size > 0;
   const hasWholeOrFinalDelivery =
     FINAL_DELIVERY_BEFORE_STOP.test(result) ||
     WHOLE_INCREMENT_ASSIGNMENT_FOR_FINISH_LINE.test(result);
+  const hasTrailingReport = TRAILING_REPORT_BACK_WHEN_DONE.test(result);
+  if (!hasWholeOrFinalDelivery && !hasTrailingReport) {
+    return result;
+  }
+  const hasScopedTasks = extractAssignedIncrementTaskKeys(result).size > 0;
   if (
     !hasScopedTasks &&
     !PER_TASK_REVIEW_GATE.test(result) &&
@@ -556,9 +588,10 @@ const CONSTRAINT_DISQUALIFYING_STOP =
   /\b(?:stop|pause|halt|cancel|abort|wait|before\s+(?:the\s+next|continuing|proceeding|moving\s+on|you)|after\s+(?:each|every|t-\d+|task\s+\d+)|between\s+(?:tasks?|steps?|phases?)|approval|no\s+(?:code\s+)?(?:changes|edits|modifications))\b/iu;
 
 function stripScopedConstraintsAfterIncrementAssignment(text: string): string {
+  if (!/\bincrement\b|инкремент/iu.test(text)) return text;
   const hasWholeIncrementAssignment = splitDirectiveClauses(text).some(
     (clause) =>
-      isAffirmativeClause(clause) && WHOLE_INCREMENT_ASSIGNMENT_FOR_FINISH_LINE.test(clause),
+      WHOLE_INCREMENT_ASSIGNMENT_FOR_FINISH_LINE.test(clause) && isAffirmativeClause(clause),
   );
   if (!hasWholeIncrementAssignment) return text;
   return collapseHorizontalWhitespace(
@@ -571,7 +604,11 @@ function stripScopedConstraintsAfterIncrementAssignment(text: string): string {
 const SIBLING_OWNERSHIP_LEAVE_ALONE =
   /(?:^|[.!?;—–-]\s*)(?:another|other|a\s+different|the\s+other|a\s+separate|a\s+sibling)\s+(?:worker|thread|agent|lane|person|dev|developer|engineer|team|session)\s+(?:takes?|owns?|handles?|has|is\s+(?:taking|owning|handling|doing|working\s+on)|will\s+(?:take|own|handle|do|work\s+on))[^.!?;—–\n]*(?:[;,:—–-]\s*|\s+so\s+)(?:please\s+)?(?:leave\s+(?:it|that|them)\s+(?:alone|be|as[- ]is|to\s+them)|(?:do\s+not|don't)\s+touch\s+(?:it|that|them))(?:\s*[.!?])?/giu;
 
+const SIBLING_LEAVE_HINT = /\b(?:leave|touch)\b/iu;
+const CONDITIONAL_STOP_HINT = /\b(?:stop|pause|halt|wait)\b/iu;
+
 function stripSiblingOwnershipLeaveAlone(text: string): string {
+  if (!SIBLING_LEAVE_HINT.test(text)) return text;
   const stripped = collapseHorizontalWhitespace(
     text.replace(SIBLING_OWNERSHIP_LEAVE_ALONE, " "),
   ).trim();
@@ -579,6 +616,7 @@ function stripSiblingOwnershipLeaveAlone(text: string): string {
 }
 
 function stripConditionalBlockerStopClauses(text: string): string {
+  if (!CONDITIONAL_STOP_HINT.test(text)) return text;
   return collapseHorizontalWhitespace(text.replace(CONDITIONAL_BLOCKER_STOP_CLAUSE, " ")).trim();
 }
 
@@ -662,10 +700,22 @@ export function extractScopedTaskKeys(text: string): ReadonlySet<string> {
  * "except T-03", "but T-03 is mine", "I will do T-02 and T-03 myself",
  * "Please leave T-03 to me", "Skip T-03", "Another worker takes T-02 and T-03").
  */
+const ANY_INCREMENT_TASK_TOKEN = /\b(?:t-\d+|tasks?\s+\d+)\b/iu;
+const ANY_TASK_SCOPE_HINT =
+  /\b(?:t-\d+|tasks?\s+\d+|first\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|task|step|phase))\b/iu;
+const INCIDENTAL_REFERENCE_TASK_CLAUSE = new RegExp(
+  `\\b(?:from|in|of|like|per|see|matching|after|since|under|using|reusing|defined\\s+in|introduced\\s+in|built\\s+in|added\\s+in|created\\s+in|mentioned\\s+in|referenced\\s+in)\\s+(${TASK_LIST_PATTERN})`,
+  "giu",
+);
+const DESCRIPTIVE_TASK_SUBJECT_CLAUSE = new RegExp(
+  `\\b(?:only\\s+)?(${TASK_LIST_PATTERN})\\s+(?:is\\s+(?!in\\s+scope\\b|your\\s+(?:task|scope|work|part|slice|lane|assignment)\\b|the\\s+(?:deliverable|scope|assignment|target|only\\s+task)\\b|assigned\\b|targeted\\b)|are\\s+(?!in\\s+scope\\b|your\\s+(?:tasks?|scope|work|parts?|slices?|lanes?|assignments?)\\b|the\\s+(?:deliverables?|scope|assignments?|targets?|only\\s+tasks?)\\b|assigned\\b|targeted\\b)|was|were|has|have|had|needs?|requires?|uses?|touches?|changes?|modifies?|adds?|affects?|depends?|includes?|contains?|involves?|calls?|runs?|breaks?|fails?|passes?|implements?|handles?|covers?|fixes?|updates?|creates?|removes?|replaces?|supports?|validates?|checks?|tests?|sets?|reads?|writes?|parses?|renders?|emits?|logs?|tracks?|exposes?|returns?|accepts?|takes?|can|will|should|must|may|might|could|would)\\b`,
+  "giu",
+);
+
 export function extractExcludedIncrementTaskKeys(raw: string): ReadonlySet<string> {
   const text = normalizeApostrophes(raw.trim());
   const keys = new Set<string>();
-  if (text.length === 0) return keys;
+  if (text.length === 0 || !ANY_INCREMENT_TASK_TOKEN.test(text)) return keys;
   for (const pattern of EXCLUDED_TASK_PATTERNS) {
     for (const match of text.matchAll(pattern)) {
       if (match[1] !== undefined) {
@@ -684,7 +734,7 @@ export function extractExcludedIncrementTaskKeys(raw: string): ReadonlySet<strin
  */
 export function extractAssignedIncrementTaskKeys(raw: string): ReadonlySet<string> {
   let text = normalizeApostrophes(raw.trim());
-  if (text.length === 0) return new Set();
+  if (text.length === 0 || !ANY_TASK_SCOPE_HINT.test(text)) return new Set();
   for (const pattern of EXCLUDED_TASK_PATTERNS) {
     text = text.replace(pattern, " ");
   }
@@ -722,6 +772,32 @@ export function extractAssignedIncrementTaskKeys(raw: string): ReadonlySet<strin
     }
   }
   return keys;
+}
+
+/**
+ * True when a brief names increment task IDs (`T-01`, `task 2`, `tasks 1-3`)
+ * that are not classified as assigned, excluded, another worker's, already
+ * completed, upper-bounded, or an incidental reference ("from T-03"). Callers
+ * fail closed on increment continuation rather than widening to the whole
+ * increment when task scope is ambiguous.
+ */
+export function hasUnclassifiedIncrementTaskIds(raw: string): boolean {
+  let text = normalizeApostrophes(raw.trim());
+  if (text.length === 0 || !ANY_INCREMENT_TASK_TOKEN.test(text)) return false;
+  for (const pattern of EXCLUDED_TASK_PATTERNS) {
+    text = text.replace(pattern, " ");
+  }
+  text = text
+    .replace(OTHER_OWNER_TASK_CLAUSE, " ")
+    .replace(COMPLETED_STATUS_TASK_CLAUSE, " ")
+    .replace(INCIDENTAL_REFERENCE_TASK_CLAUSE, " ")
+    .replace(DESCRIPTIVE_TASK_SUBJECT_CLAUSE, " ")
+    .replace(EXCLUSIVE_TASK_UPPER_BOUND, " ")
+    .replace(INCLUSIVE_TASK_UPPER_BOUND, " ");
+  for (const pattern of ASSIGNED_TASK_PATTERNS) {
+    text = text.replace(pattern, " ");
+  }
+  return ANY_INCREMENT_TASK_TOKEN.test(text);
 }
 
 export function taskKeyForIncrementTaskId(taskId: string): string | null {
@@ -771,8 +847,18 @@ export function extractExplicitLiftPublicationHoldActions(
   const lifted = new Set<PublicationHoldAction>();
   if (text.length === 0) return lifted;
   const held = stripPublicationHoldClauses(text);
-  for (const clause of splitDirectiveClauses(held.hasPublicationHold ? held.text : text)) {
+  const source = held.hasPublicationHold ? held.text : text;
+  if (
+    !/\b(?:publish|post|upload|merge|deploy|ship|release|push|public|live|tweet|share|send|schedule|broadcast|submit|launch|go\s+ahead|lift|clear|remove|drop)\b/iu.test(
+      source,
+    )
+  ) {
+    return lifted;
+  }
+  for (const clause of splitDirectiveClauses(source)) {
     if (clause.endsWith("?")) continue;
+    const match = EXPLICIT_LIFT_PUBLICATION_HOLD.exec(clause);
+    if (match === null) continue;
     if (
       /\b(?:not|isn't|is\s+not|aren't|are\s+not)\s+(?:yet\s+)?(?:ready|ok(?:ay)?|cleared|approved)\b/iu.test(
         clause,
@@ -781,8 +867,6 @@ export function extractExplicitLiftPublicationHoldActions(
       continue;
     }
     if (!isAffirmativeClause(clause)) continue;
-    const match = EXPLICIT_LIFT_PUBLICATION_HOLD.exec(clause);
-    if (match === null) continue;
     collectPublicationHoldActions(match[0], lifted);
   }
   for (const action of held.actions) {
@@ -795,27 +879,37 @@ export function isExplicitLiftPublicationHoldText(raw: string): boolean {
   return extractExplicitLiftPublicationHoldActions(raw).size > 0;
 }
 
-export function isExplicitResumeOrWidenText(raw: string): boolean {
+export function isExplicitResumeOrWidenText(
+  raw: string,
+  options?: { readonly skipStopCheck?: boolean | undefined },
+): boolean {
   const text = normalizeApostrophes(raw.trim());
-  if (text.length === 0 || isStopOrPauseText(text)) return false;
+  if (text.length === 0 || (options?.skipStopCheck !== true && isStopOrPauseText(text))) {
+    return false;
+  }
   const pubStripped = stripPublicationHoldClauses(text);
   if (pubStripped.hasPublicationHold && pubStripped.text.length === 0) return false;
   const cleaned = stripFinishLineThenStop(pubStripped.hasPublicationHold ? pubStripped.text : text);
   return splitDirectiveClauses(cleaned).some(
-    (clause) => isAffirmativeClause(clause) && EXPLICIT_RESUME_OR_WIDEN_WORK.test(clause),
+    (clause) => EXPLICIT_RESUME_OR_WIDEN_WORK.test(clause) && isAffirmativeClause(clause),
   );
 }
 
-export function isNewWorkAssignmentText(raw: string): boolean {
+export function isNewWorkAssignmentText(
+  raw: string,
+  options?: { readonly skipStopCheck?: boolean | undefined },
+): boolean {
   const text = normalizeApostrophes(raw.trim());
-  if (text.length === 0 || isStopOrPauseText(text)) return false;
+  if (text.length === 0 || (options?.skipStopCheck !== true && isStopOrPauseText(text))) {
+    return false;
+  }
   const pubStripped = stripPublicationHoldClauses(text);
   if (pubStripped.hasPublicationHold && pubStripped.text.length === 0) return false;
   const cleaned = stripFinishLineThenStop(pubStripped.hasPublicationHold ? pubStripped.text : text);
   return splitDirectiveClauses(cleaned).some(
     (clause) =>
-      isAffirmativeClause(clause) &&
-      (NEW_WORK_ASSIGNMENT_DIRECTIVE.test(clause) || STOP_PRODUCT_BEHAVIOR_GERUND.test(clause)),
+      (NEW_WORK_ASSIGNMENT_DIRECTIVE.test(clause) || STOP_PRODUCT_BEHAVIOR_GERUND.test(clause)) &&
+      isAffirmativeClause(clause),
   );
 }
 
@@ -834,19 +928,25 @@ export function isOrdinaryInitialWorkBriefText(raw: string): boolean {
 const BARE_AFFIRMATIVE_GO_AHEAD =
   /^\s*(?:yes|yep|yeah|approved|lgtm|go|do\s+it)(?:[\s,!.:—–-]+(?:please|pls|plz))?\s*[!.]*$/iu;
 
-export function isBareAffirmativeGoAheadText(raw: string): boolean {
+export function isBareAffirmativeGoAheadText(
+  raw: string,
+  options?: { readonly skipStopCheck?: boolean | undefined },
+): boolean {
   const text = normalizeApostrophes(raw.trim());
-  if (text.length === 0 || isStopOrPauseText(text)) return false;
-  return BARE_AFFIRMATIVE_GO_AHEAD.test(text);
+  if (text.length === 0 || !BARE_AFFIRMATIVE_GO_AHEAD.test(text)) return false;
+  return options?.skipStopCheck === true || !isStopOrPauseText(text);
 }
 
 const STEERING_FOLLOWUP_DIRECTIVE =
   /^(?:(?:ok(?:ay)?|alright|sure|great|also|and|btw|by\s+the\s+way|note|please|just|actually|oh)[\s,!.:—–-]+)*(?:use\s+\S+|switch\s+to\s+\S+|keep\s+(?:using|the\s+(?:existing|current|same))\b|make\s+sure\b|ensure\b|(?:the|this|that)\s+[a-z0-9_-]+(?:\s+[a-z0-9_-]+){0,3}\s+(?:looks?\s+(?:wrong|broken|off|weird|misaligned|clipped|cut\s+off|bad)|is\s+(?:broken|wrong|missing|failing|misaligned|clipped|overlapping|slow|empty|blank)|(?:doesn't|does\s+not|isn't|is\s+not)\s+(?:work|working|render|rendering|load|loading|show|showing|update|updating|match|matching|compile|compiling|pass|passing)|fails?|crashes?|throws?))\b/iu;
 
-export function isSteeringFollowupText(raw: string): boolean {
+export function isSteeringFollowupText(
+  raw: string,
+  options?: { readonly skipStopCheck?: boolean | undefined },
+): boolean {
   const text = normalizeApostrophes(raw.trim());
-  if (text.length === 0 || isStopOrPauseText(text)) return false;
-  return STEERING_FOLLOWUP_DIRECTIVE.test(text);
+  if (text.length === 0 || !STEERING_FOLLOWUP_DIRECTIVE.test(text)) return false;
+  return options?.skipStopCheck === true || !isStopOrPauseText(text);
 }
 
 const DECLINING_OR_NARROWING_CARD_ANSWER =
@@ -923,27 +1023,13 @@ export function isReadOnlyLimitText(text: string): boolean {
   return READ_ONLY_LIMIT_PHRASE.test(text);
 }
 
-const NAMED_INCREMENT_REF =
-  /(?:\b(?:increment(?:\s+#?)?|\/sw-(?:do|done|increment|auto|team-lead|ship|review|fix)\s+#?)\s*(\d{4,}[a-z]?)\b|(?:^|[^\p{L}\p{N}_])инкремент(?:\s+#?)?\s*(\d{4,}[a-z]?)(?=$|[^\p{L}\p{N}_])|\b(\d{4,}[a-z]?)-[a-z][a-z0-9]*-[a-z0-9-]+\b)/giu;
-
-function boundIncrementNumber(incrementId: string | undefined): string | null {
-  if (incrementId === undefined) return null;
-  const match = /^(\d{4,}[a-z]?)(?:-|$)/iu.exec(incrementId.trim());
-  return match?.[1]?.toLowerCase() ?? null;
-}
-
 export function messageTextNamesDifferentIncrement(
   raw: string,
   incrementId?: string | undefined,
 ): boolean {
   const boundNum = boundIncrementNumber(incrementId);
   if (boundNum === null) return false;
-  const text = normalizeApostrophes(raw);
-  const namedNums = new Set<string>();
-  for (const match of text.matchAll(NAMED_INCREMENT_REF)) {
-    const num = match[1] ?? match[2] ?? match[3];
-    if (num !== undefined) namedNums.add(num.toLowerCase());
-  }
+  const namedNums = extractNamedIncrementNumbers(raw);
   return namedNums.size > 0 && !namedNums.has(boundNum);
 }
 
@@ -962,142 +1048,6 @@ export function messageTextTargetsIncrementOrTasks(
     if (boundNum !== null && new RegExp(`\\b${boundNum}\\b`, "iu").test(text)) return true;
   }
   return false;
-}
-
-export const EXPLICIT_PREMATURE_STOP = new RegExp(
-  [
-    "\\b(?:(?:i|we|this\\s+(?:run|turn|thread|worker|agent)|my\\s+(?:previous\\s+|last\\s+)?(?:run|turn|reply))\\s+(?:have\\s+|had\\s+)?(?:stopped|paused)\\s+(?:prematurely|early)|",
-    "no\\s+(?:further\\s+)?permission\\s+is\\s+needed\\s+to\\s+continue|",
-    "(?:i'?m|i\\s+am)\\s+not\\s+blocked\\b[^.!?\\n]{0,90}\\b(?:",
-    "(?:stopped|paused)\\s+(?:early|prematurely)|",
-    "(?:should|can|ready\\s+to)\\s+(?:continue|keep\\s+going|finish)|",
-    "(?<!\\b(?:nothing|none|no|zero)\\s+(?:is\\s+|are\\s+|work\\s+)?)(?:unfinished|incomplete)|",
-    "(?<!\\b(?:nothing|none|no|zero)\\s+(?:is\\s+|are\\s+)?)remaining\\s+(?:work|tasks?|chapters?|steps?|items?|edits?)))\\b",
-  ].join(""),
-  "iu",
-);
-
-const EXPLICIT_UNFINISHED_DELIVERABLE = new RegExp(
-  [
-    "(?<!\\b(?:nothing|none|no|no\\s+(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?))\\s+)\\b(?:remains?\\s+(?:unfinished|incomplete)|(?:(?:the|this|that|my|our|full|entire|remaining|overall|six-chapter|final)\\s+(?:[a-z0-9_-]+\\s+){0,2})?(?:work|task|tasks|t-\\d+|task\\s+\\d+|step\\s+\\d+|phase\\s+\\d+|increment(?:\\s+\\d{4}[a-z]?)?|feature|fix|implementation|migration|refactor|video|film|edit|edits|revision|chapter|chapters|chapter\\s+\\d+|section|sections|sectio",
-    "n\\s+\\d+|deliverable|deliverables|tests?|build|verification|pr|pull\\s+request|branch|patch|plan|spec|change|changes|suite|cleanup|update|upgrade|rollout|release|render|export|draft|doc|docs|report|audit|review|scene|scenes|clip|clips|shot|shots|part|parts|item|items|rest|it)\\s+(?:is|are)\\s+(?:still\\s+)?(?:unfinished|incomplete)|(?:isn't|aren't)\\s+(?:yet\\s+)?(?:ready|finished|done|complete)(?:\\s+yet)?(?<=\\byet\\b|\\byet\\s+(?:ready|finished|done|complete))|(?:is|are)\\s+not\\s+(?:yet\\s+(?:ready|finishe",
-    "d|done|complete)|(?:ready|finished|done|complete)\\s+yet)|(?:i|we)\\s+(?:still\\s+)?(?:have\\s+not|haven't)\\s+(?:yet\\s+)?(?:finished|completed|done)\\b[^.!?\\n]{0,60}(?:\\byet\\b|\\b(?:the|this|that|these|those|all|my|our)\\s+(?:[a-z0-9_-]+\\s+){0,2}(?:work|tasks?|steps?|phases?|items?|parts?|rest|increment|tests?|checks?|suite|changes?|edits?|revisions?|implementation|feature|fix|patch|migration|refactor|video|film|chapters?|sections?|scenes?|clips?|shots?|deliverables?|build|verification|render|export|draft|docs?|report|cleanup)\\b)|(?<!\\bno\\s+)work\\s+remains(?:\\s+(?:on|for|in|to\\s+be\\s+done))?|(?:the\\s+|this\\s+|that\\s+|my\\s+|our\\s+|full\\s+|entire\\s+|remaining\\s+)(?:[a-z0-9_-]+\\s+){0,2}(?:work|task|ta",
-    "sks|increment|feature|fix|implementation|migration|refactor|video|film|edit|edits|revision|chapter|chapters|section|sections|deliverable|deliverables|tests?|build|verification)\\s+(?:is|are)\\s+not\\s+(?:yet\\s+)?(?:complete|finished|done)|still\\s+(?:unfinished|incomplete)|(?:i|we)\\s+(?:still\\s+)?(?:need|have)\\s+to\\s+(?:implement|build|finish|complete|do|fix|write|add|update|render|export|run|verify|ship|merge)\\s+(?:t-\\d+|task\\s+\\d+|the\\s+(?:rest|remaining|other|next)\\b|(?:[a-z0-9_-]+\\s+){0,2}(?:tasks?|steps?|phases?|chapters?|sections?|scenes?|clips?|parts?|items?|tests?|files?|edits?|changes?|increment)\\b)|(?:(?:t-\\d+|task\\s+\\d+)(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)(?:t-\\d+|task\\s+\\d+)){0,20}|(?:the\\s+)?(?:remaining\\s+)?(?:tasks?|steps?|phases?|chapters?|sections?|items?))\\s+(?:is|are)\\s+still\\s+(?:open|pending|planned|unstarted|left|remaining|to\\s+do)|(?<!\\b(?:0|zero|no)\\s+)(?:[1-9]\\d*|one|two|three|four|five|six|seven|eight|nine|ten|several|multiple|some)\\s+(?:(?:open|pending|planned|unfinished|incomplete|more|remaining)\\s+)?(?:tasks?|steps?|phases?|chapters?|sections?|scenes?|clips?|(?:work|todo|action|checklist)\\s+items?|deliverables?)\\s+(?:(?:remain|remaining)(?!\\s+(?:in|on|at|inside|within|under|selected|checked|highlighted|visible|displayed|shown|enabled|disabled|cached|stored|saved|after\\s+(?:undo|refresh|reload|reset|login|logout|clicking|restarting))\\b)|are\\s+left|left\\s+to\\s+(?:do|finish|complete|implement|build)))\\b",
-  ].join(""),
-  "iu",
-);
-
-const EXTERNAL_OWNERSHIP_OR_WAIT =
-  /\b(?:another\s+(?:thread|worker|agent|lane|session)\s+(?:owns?|handles?|is\s+(?:handling|working\s+on|running))|owned\s+by\s+another|handled\s+by\s+another|delegated\s+to\s+another|assigned\s+to\s+another|persi\s+will\s+wake|will\s+wake\s+(?:me|this\s+thread)|(?:waiting\s+(?:on|for)|awaiting)\s+(?:(?:the\s+|a\s+)?(?:ci|checks?|review|merge|pr|pull\s+request|build(?:\s+#?\d+)?|deploy(?:ment)?|vendor|upstream|external|third[- ]party)|another\s+(?:thread|worker|agent|team|person))|(?:ci|checks?|pipeline)\s+(?:is|are)\s+(?:still\s+)?(?:running|in\s+progress|pending|queued)|(?:the\s+)?(?:app\s+store|play\s+store|google\s+play|vendor|upstream|client|customer|external\s+team|third[- ]party)\s+(?:is|are)\s+(?:still\s+)?(?:reviewing|approving|verifying|auditing|evaluating|processing|holding|blocking))\b/iu;
-
-const WAITING_FOR_NAMED_PERSON =
-  /\b(?:(?:[Ww]aiting\s+(?:on|for)|[Aa]waiting)\s+(?!(?:I|You|We|It|This|That|The|A|An|Now|Here|There|More|Any|Some|All|Further|Additional|Your|My|Our)\b)[A-Z][a-z]{1,24}\b|(?!(?:I|You|We|They|It|This|That|The|A|An|Agent|Worker|Persi|Studio|Claude|Codex|Opus|Sonnet|Gemini|Antigravity|Copilot|Bot|Script|Test|Tests|Check|Checks|Build|Lint|CI|PR|SpecWeave)\b)[A-Z][a-z]{1,24}\s+(?:is|are)\s+(?:still\s+)?(?:reviewing|approving|verifying|auditing|evaluating|processing|holding|blocking)\b)/u;
-
-const SCHEDULED_OR_BACKGROUND_COMPLETION = new RegExp(
-  [
-    "\\b(?:release\\s+train|(?:\\d{1,2}:\\d{2}(?:\\s*utc)?\\s+)?train\\s+(?:ships?|releases?|deploys?|builds?|runs?)|",
-    "auto(?:matically)?\\s+(?:ships?|releases?|deploys?|builds?|runs?|completes?|finishes?)|",
-    "scheduled\\s+(?:to\\s+(?:ship|release|deploy|run|build|complete|finish)|release|job|train|cron|run)|",
-    "(?:renders?|rendering|exports?|exporting|builds?|building|syncs?|syncing|runs?|running|processes?|processing|",
-    "completes?|completing|finishes?|finishing|happens?|happening|continues?|continuing)\\s+in\\s+the\\s+background|",
-    "background\\s+(?:job|task|process|worker|render|export|build|sync)|",
-    "will\\s+(?:ship|release|deploy|complete|finish|render|export)\\s+(?:automatically|on\\s+schedule|at\\s+\\d{1,2}:\\d{2}))\\b",
-  ].join(""),
-  "iu",
-);
-
-export const PUBLICATION_HOLD_PATTERN =
-  /\b(?:publication\s+is\s+on\s+hold|remains?\s+unpublished|hold\s+publication|do\s+not\s+publish|don't\s+publish|unpublished)\b/iu;
-
-const FENCED_CODE_BLOCK = /```[\s\S]*?```/gu;
-const BLOCKQUOTE_LINE = /^[ \t]*>.*$/gmu;
-const INLINE_CODE_SPAN = /`[^`\n]+`/gu;
-const QUOTED_SPAN = /"[^"\n]{1,300}"|“[^”\n]{1,300}”/gu;
-const RECOMMENDED_FOLLOWUPS_SECTION = /\n\s*\*\*Recommended follow-ups:\*\*[\s\S]*$/iu;
-
-export interface UnfinishedWorkAdmission {
-  readonly matched: boolean;
-  readonly preservesPublicationHold: boolean;
-}
-
-export function stripNonProseForAdmission(text: string): string {
-  return normalizeApostrophes(text)
-    .replaceAll(FENCED_CODE_BLOCK, " ")
-    .replace(RECOMMENDED_FOLLOWUPS_SECTION, "")
-    .replaceAll(BLOCKQUOTE_LINE, "")
-    .replaceAll(INLINE_CODE_SPAN, " ")
-    .replaceAll(QUOTED_SPAN, " ")
-    .replaceAll(/[^\S\n]+/gu, " ")
-    .replaceAll(/[ \t]*\n[ \t]*/gu, "\n")
-    .replaceAll(/\n{3,}/gu, "\n\n")
-    .trim();
-}
-
-/**
- * High-precision detector for assistant turns that explicitly admit unblocked
- * unfinished work instead of finishing it (e.g., Video Factory runs 172 and
- * 174). Excludes finished deliverables waiting only on publication, negated
- * statements ("nothing remains unfinished", "no chapter remains unfinished"),
- * external ownership/waits, code blocks, blockquotes, and quoted excerpts.
- */
-const SENTENCE_PRIOR_NEGATOR =
-  /\b(?:none|nothing|neither|zero|0\s+(?:tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?)|no\s+longer|no(?:\s+(?:remaining|open|other|more|further|pending|additional))?\s*$|no\s+(?:remaining\s+|open\s+|other\s+|more\s+|further\s+|pending\s+)?(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?|issues?|blockers?))\b/iu;
-
-const PAST_FIX_OR_UI_STATE_SENTENCE =
-  /(?:^\s*(?:(?:(?:i|we)(?:'ve|\s+have)?\s+)?(?:fixed|resolved|repaired|tested|added\s+(?:a\s+)?test)|handles?|shows?|displays?|when\b)|\b(?:fixed|resolved|repaired|tested)\s+(?:the\s+|a\s+|an\s+)?(?:bug|issue|case|regression|edge\s+case)\s+where\b|\b(?:bug\s+where|issue\s+where|case\s+where|spinner|toast|banner|badge|label)\b[^.!?\n]{0,60}\b(?:when|while|if)\b|\b(?:the\s+(?:old|stale|legacy|previous|prior|unused|deprecated|obsolete|removed|deleted|discarded|dropped)\s+[a-z0-9_-]+|(?:was|were|has\s+been|have\s+been)\s+(?:removed|deleted|dropped|cleaned\s+up|pruned|discarded|replaced|ignored|stripped|purged)|as\s+expected|by\s+design|intentionally|in\s+the\s+(?:[a-z0-9_-]{1,24}\s+)?(?:view|ui|list|table|grid|sidebar|panel|dialog|modal|drawer|preview|dashboard|column|row|header|footer))\b)/iu;
-
-const USER_DECISION_OR_APPROVAL_NEEDED = new RegExp(
-  [
-    "\\b(?:needs?|requires?|waiting\\s+(?:on|for)|blocked\\s+(?:on|by))\\s+(?:your|the\\s+user(?:'s)?|a\\s+human|manual)\\b|",
-    "\\b(?:awaiting|pending)\\s+your\\s+(?:approval|review|sign[- ]?off|confirmation|decision|input|answer|reply|go-?ahead|feedback)\\b|",
-    "\\b(?:decision|confirmation|approval|input|answer|feedback|sign[- ]?off|permission|direction|guidance)\\s+from\\s+you\\b|",
-    "\\b(?:tell\\s+me|let\\s+me\\s+know|confirm|clarify|advise|pick|choose|decide)\\s+(?:which|whether|if|what|how|your\\s+(?:preferred|choice|preference|option|price|pricing|budget|plan|approach|direction))\\b|",
-    "\\b(?:once|after|when)\\s+you\\s+(?:confirm|approve|decide|choose|pick|reply|respond|answer|provide|supply|add|enter|grant|unlock|sign\\s+in|log\\s+in|sign\\s+off|give\\s+(?:the\\s+|your\\s+)?(?:ok|okay|go-?ahead|approval)|let\\s+me\\s+know|tell\\s+me)\\b|",
-    "\\bonly\\s+(?:you|a\\s+human|the\\s+user|the\\s+owner)\\s+can\\b|",
-    "\\byou\\s+(?:need|have|must|should|will\\s+need|still\\s+need)\\s+to\\s+(?:approve|confirm|sign[- ]?off|decide|choose|pick|clarify|advise|reply|respond|answer|tell\\s+me|let\\s+me\\s+know|sign\\s+in|log\\s+in|authenticate|authorize|unlock|verify\\s+(?:your|the\\s+(?:account|identity|login|code|2fa|mfa|email|phone))|enter|provide|supply|add\\s+(?:a\\s+|an\\s+|the\\s+|your\\s+)?(?:key|token|secret|credentials?|card|payment|billing|funds|credits?|permission|access|account|env|variable)|grant|enable\\s+(?:access|permissions?|billing|2fa|mfa|the\\s+(?:api|integration|account))|top\\s+up|pay|purchase|subscribe|upgrade\\s+(?:your\\s+)?(?:plan|account|billing|subscription)|accept|complete\\s+(?:your\\s+)?(?:setup|onboarding|verification|login|sign[- ]?in|payment|billing)|review\\s+(?:and\\s+(?:approve|confirm|sign[- ]?off)|this\\s+before\\s+(?:i|we)\\s+(?:continue|proceed|merge|ship|deploy)))\\b|",
-    "\\byou\\s+(?:need|have|must|should|will\\s+need|still\\s+need)\\s+to\\b[^.!?\\n]{0,60}\\bbefore\\s+(?:i|we)\\s+(?:can\\s+)?(?:continue|proceed|finish|complete|run|test|verify|deploy|ship|merge)\\b|",
-    "\\bplease\\s+(?:add|enter|provide|approve|confirm|sign\\s+in|log\\s+in|unlock|supply|grant|enable|complete|finish|upload|let\\s+me\\s+know|tell\\s+me|choose|pick|decide|advise|clarify)\\b|",
-    "\\byour\\s+(?:[a-z0-9_-]+\\s+){0,3}(?:setup|billing|account|card|payment|approval|review|sign[- ]?off|login|sign[- ]?in|credentials?|key|token|device|phone|mac|permission|consent|config(?:uration)?|subscription|input|decision|answer|reply|action|confirmation)\\s+(?:is|are)\\s+(?:needed|required|missing|incomplete|not\\s+(?:ready|complete|finished|done|set\\s+up))\\b",
-  ].join(""),
-  "iu",
-);
-
-const USER_ONLY_DEPENDENCY_SENTENCE =
-  /\b(?:needs?|requires?|waiting\s+(?:on|for)|blocked\s+(?:on|by))\s+(?:your|the\s+user(?:'s)?|a\s+human|manual)\b|\bonly\s+(?:you|a\s+human|the\s+user|the\s+owner)\s+can\b|\byou\s+(?:need|have|must|should|will\s+need|still\s+need)\s+to\b|\byour\s+(?:[a-z0-9_-]+\s+){0,3}(?:setup|billing|account|card|payment|approval|review|sign[- ]?off|login|sign[- ]?in|credentials?|key|token|device|phone|mac|permission|consent|config(?:uration)?|subscription|input|decision|answer|reply|action|confirmation)\b|\b(?:so|please)\s+(?:add|enter|provide|approve|confirm|sign\s+in|log\s+in|unlock|supply|grant|enable|complete|finish|upload)\s+(?:a|an|the|your)\b|\b(?:out\s+of\s+scope|not\s+in\s+scope|upstream|third[- ]party|external(?:ly)?|other\s+team(?:'s)?|another\s+team(?:'s)?|pre[- ]?existing|unrelated)\b/iu;
-
-export function replyAsksUserOrNeedsApproval(cleaned: string): boolean {
-  const sentences = cleaned
-    .split(/(?<=[.!?])\s+|\n+/u)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length > 0);
-  if (sentences.length === 0) return false;
-  return sentences.some(
-    (sentence) =>
-      !PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence) &&
-      (sentence.endsWith("?") || USER_DECISION_OR_APPROVAL_NEEDED.test(sentence)),
-  );
-}
-
-const THIRD_PARTY_POSSESSIVE_SUBJECT =
-  /(?:^|[;:,]\s*|\band\s+|\bbut\s+|\bwhile\s+)(?!(?:It|That|There|Here|What|Who|Where|When|This|Let|Everything|Nothing|Something|Everyone|Anyone|Someone)'s\b)[A-Z][a-z]{1,24}'s\s+/u;
-
-const BLOCKED_OR_EXTERNAL_FAILURE_CAUSE =
-  /\b(?:credits?\s+(?:ran\s+out|exhausted|depleted)|out\s+of\s+(?:credits?|quota|tokens?)|usage\s+limit|rate\s+limit(?:ed)?|quota\s+(?:exceeded|exhausted|reached)|(?:http\s+(?:error\s+)?|status(?:\s+code)?\s+|returns?\s+|returned\s+|failing\s+with\s+|failed\s+with\s+|got\s+(?:an?\s+)?|received\s+(?:an?\s+)?|hit\s+(?:an?\s+)?|throwing\s+|threw\s+)(?:401|403|404|429|500|502|503|504)\b|unauthorized|forbidden|permission\s+denied|access\s+denied|service\s+(?:outage|unavailable|down)|api\s+(?:is\s+)?(?:down|unavailable|outage|unreachable)|network\s+(?:error|outage|unreachable)|blocked\s+(?:by|on)\b)/iu;
-
-const REPORTED_SOURCE_STATEMENT =
-  /\b(?:the\s+)?(?:docs?|documentation|spec|readme|comment|issue|ticket|pr|error|warning|log|message|upstream|changelog|manual|guide)\s+(?:says?|states?|notes?|mentions?|claims?|warns?|indicates?|reports?|shows?)\s+(?:that\s+)?/iu;
-
-export const REQUESTED_STOP_ACKNOWLEDGMENT =
-  /\b(?:stopped|paused|halted|stopping|pausing)\b[^.!?\n]{0,40}\b(?:as\s+(?:you\s+)?(?:asked|requested|instructed)|per\s+your\s+(?:request|instruction|stop)|at\s+your\s+request|upon\s+your\s+request)\b|\b(?:as\s+(?:you\s+)?(?:asked|requested|instructed)|per\s+your\s+(?:request|instruction|stop))\b[^.!?\n]{0,40}\b(?:stopped|paused|halted|stopping|pausing|left\s+(?:the\s+rest|it)|not\s+continuing)\b/iu;
-
-const REPLY_STATES_PAUSED_OR_STOPPED =
-  /(?:^|\n)\s*(?:(?:ok(?:ay)?|understood|got\s+it|sure|noted|alright|all\s+right)[,\s.!—–-]+)?(?:(?:i(?:'ve|\s+have|\s+am|'m)?\s+|work\s+is\s+|the\s+(?:work|task|increment)\s+is\s+)?(?:paused|stopped|halted|stopping|pausing|holding(?:\s+off)?|on\s+hold|standing\s+by|parked|shelved|abandoned|cancelled|canceled))(?=\s*(?:$|[.,!?;—–-](?=$|\s|["')\]])|\b(?:here|now|for\s+(?:now|today|tonight)|as\s+requested|until\b|the\s+(?:work|task|increment|remaining))\b))/iu;
-
-export function replyAcknowledgesStopOrPause(cleanedReply: string): boolean {
-  if (cleanedReply.length === 0) return false;
-  if (REQUESTED_STOP_ACKNOWLEDGMENT.test(cleanedReply)) return true;
-  if (PAST_FIX_OR_UI_STATE_SENTENCE.test(cleanedReply)) return false;
-  return REPLY_STATES_PAUSED_OR_STOPPED.test(cleanedReply);
 }
 
 const NEGATED_STOP_WORD_PHRASE =
@@ -1174,16 +1124,35 @@ const PAST_CONTEXT_STOP_CLAUSE =
 const STOP_AND_FIX_INSTRUCTION =
   /\b(?:stop|pause|halt)\s+and\s+(?:fix|repair|debug|resolve|diagnose|investigate|clean\s+up|patch|correct|address|handle|retry|re-?run)\b/giu;
 
+const UI_OR_CODE_STOP_NOUN_GLOBAL = new RegExp(
+  UI_OR_CODE_STOP_NOUN.source.replace(/^\^/, "\\b"),
+  "giu",
+);
+const TECHNICAL_STOP_OBJECT_GLOBAL = new RegExp(
+  TECHNICAL_STOP_OBJECT.source.replace(/^\^/, "\\b"),
+  "giu",
+);
+const STOP_PRODUCT_BEHAVIOR_GERUND_GLOBAL = new RegExp(
+  STOP_PRODUCT_BEHAVIOR_GERUND.source.replace(/^\^/, "\\b"),
+  "giu",
+);
+const STOP_HABIT_OR_IMMEDIATE_RESUME_GLOBAL = new RegExp(
+  STOP_HABIT_OR_IMMEDIATE_RESUME.source.replace(/^\^/, "\\b"),
+  "giu",
+);
+
 export function hasUnnegatedStopPauseOrHoldWord(raw: string): boolean {
   const rawText = normalizeApostrophes(raw.trim());
-  if (rawText.length === 0) return false;
+  if (rawText.length === 0 || !UNNEGATED_STOP_PAUSE_OR_HOLD_WORD.test(rawText)) return false;
   const pubStripped = stripPublicationHoldClauses(rawText);
   if (pubStripped.hasPublicationHold && pubStripped.text.length === 0) return false;
   let cleaned = stripFinishLineThenStop(
     pubStripped.hasPublicationHold ? pubStripped.text : rawText,
   );
-  for (const pattern of EXCLUDED_TASK_PATTERNS) {
-    cleaned = cleaned.replace(pattern, " ");
+  if (ANY_INCREMENT_TASK_TOKEN.test(cleaned)) {
+    for (const pattern of EXCLUDED_TASK_PATTERNS) {
+      cleaned = cleaned.replace(pattern, " ");
+    }
   }
   cleaned = cleaned
     .replace(INTERROGATIVE_STATUS_SENTENCE, " ")
@@ -1197,287 +1166,9 @@ export function hasUnnegatedStopPauseOrHoldWord(raw: string): boolean {
     .replace(PAST_CONTEXT_STOP_CLAUSE, " ")
     .replace(STOP_AND_FIX_INSTRUCTION, " ")
     .replace(BUG_OR_BEHAVIOR_STOP_DESCRIPTION, " ")
-    .replace(new RegExp(UI_OR_CODE_STOP_NOUN.source.replace(/^\^/, "\\b"), "giu"), " ")
-    .replace(new RegExp(TECHNICAL_STOP_OBJECT.source.replace(/^\^/, "\\b"), "giu"), " ")
-    .replace(new RegExp(STOP_PRODUCT_BEHAVIOR_GERUND.source.replace(/^\^/, "\\b"), "giu"), " ")
-    .replace(new RegExp(STOP_HABIT_OR_IMMEDIATE_RESUME.source.replace(/^\^/, "\\b"), "giu"), " ");
+    .replace(UI_OR_CODE_STOP_NOUN_GLOBAL, " ")
+    .replace(TECHNICAL_STOP_OBJECT_GLOBAL, " ")
+    .replace(STOP_PRODUCT_BEHAVIOR_GERUND_GLOBAL, " ")
+    .replace(STOP_HABIT_OR_IMMEDIATE_RESUME_GLOBAL, " ");
   return UNNEGATED_STOP_PAUSE_OR_HOLD_WORD.test(cleaned);
-}
-
-const REVIEW_REPORT_CONTEXT =
-  /\b(?:i\s+(?:have\s+)?reviewed\s+(?:the\s+|this\s+|your\s+)?(?:pr|pull\s+request|diff|patch|branch|changes?|code)\b|review\s+(?:summary|findings?|verdict|comments?|notes?)\b|verdict\s*:\s*(?:fix\s+first|request\s+changes|changes\s+requested|not\s+ready)\b)/iu;
-
-const BLOCKED_PRIOR_NEGATOR = /\b(?:not|no\s+longer|never|without\s+being|none|zero)\s*$/iu;
-
-const HARD_EXTERNAL_BLOCKER = new RegExp(
-  [
-    "\\b(?:credits?\\s+(?:ran\\s+out|exhausted|depleted)|out\\s+of\\s+(?:credits?|quota|tokens?)|",
-    "usage\\s+limit|rate\\s+limit(?:ed)?|quota\\s+(?:exceeded|exhausted|reached)|",
-    "service\\s+(?:outage|unavailable|down)|api\\s+(?:is\\s+)?(?:down|unavailable|outage|unreachable)|",
-    "network\\s+(?:error|outage|unreachable)|",
-    "blocked\\s+(?:by|on)\\b|blocked\\s*[:\u2014\u2013-]|",
-    "(?:is|are|remains?|still)\\s+blocked(?=\\s*(?:$|[.,!?:;\u2014\u2013-]|\\b(?:because|since|due\\s+to|without|with\\s+no|waiting|pending|until)\\b))|",
-    "(?:no|without|lacks?|lacking|missing)\\s+(?:[a-z0-9_-]+\\s+){0,2}(?:access\\s+to|permissions?\\s+(?:for|to)|credentials?\\s+(?:for|to))|",
-    "(?:missing|unresolved)\\s+(?:external\\s+|upstream\\s+|user\\s+)?(?:dependency|credentials?|api\\s+key|access\\s+token|secret|permission|access)|",
-    "(?:cannot|can't|unable\\s+to)\\s+(?:proceed|continue|complete|finish|run|access|push|deploy|authenticate|connect|reach)\\b[^.!?\\n]{0,60}",
-    "\\b(?:without\\s+(?:your|the\\s+user(?:'s)?|access|credentials?|permission|(?:a\\s+)?(?:[a-z0-9_-]+\\s+){0,2}(?:key|token|secret|credentials?|access))|due\\s+to\\s+(?:missing|no)\\s+(?:access|permission|credentials?)))\\b",
-  ].join(""),
-  "giu",
-);
-
-const ACTIVE_FAILURE_CONTEXT =
-  /\b(?:failed|failing|error(?:ed)?|cannot|can't|couldn't|could\s+not|unable\s+to|blocked|stuck|stopped|halted|unfinished|incomplete|not\s+(?:ready|finished|done|complete)|returned\s+(?:401|403|404|429|500|502|503|504)|hit\s+(?:an?\s+)?(?:401|403|404|429|500|502|503|504)|got\s+(?:an?\s+)?(?:401|403|404|429|500|502|503|504)|threw\s+(?:401|403|404|429|500|502|503|504))\b/iu;
-
-const PRODUCT_BEHAVIOR_OR_CONDITIONAL_BLOCKER_PREFIX = new RegExp(
-  [
-    "(?:\\b(?:when|if|while|until|whenever|unless|whether)\\b[^.!?;,:|\n]*$|",
-    "\\b(?:added|implemented|built|wrote|created|wired|updated|improved|configured|enabled|includes?|supports?)\\s+",
-    "(?:(?:a|an|the|new|better|proper|automatic|auto|graceful|explicit|unit|integration|regression)\\s+){0,2}",
-    "(?:handling|support|retries?|retry|logic|guards?|checks?|fallback|recovery|backoff|protection|detection|tests?|coverage|mocks?|fixtures?|paths?|flows?|behavior|behaviour|cases?)\\s+",
-    "(?:for|on|of|around|against|when)\\s+(?:(?:a|an|the|http|\\d{3})\\s+){0,2}$|",
-    "\\b(?:handles?|handling|retries?|retrying|recovers?|recovering|guards?|guarding|backs?\\s+off|protects?|protecting|detects?|detecting|prevents?|preventing|avoids?|avoiding|catches?|catching|mocks?|mocking|simulates?|simulating|tests?|testing|covers?|covering)\\s+",
-    "(?:(?:on|for|when|against|from|after|a|an|the|http|\\d{3})\\s+){0,3}$)",
-  ].join(""),
-  "iu",
-);
-
-function hasUnnegatedBlockedOrExternalFailure(cleaned: string): boolean {
-  const sentences = cleaned
-    .split(/(?<=[.!?])\s+|\n+/u)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length > 0);
-  const matcher = (sentence: string, pattern: RegExp): boolean => {
-    const regex = pattern.global ? pattern : new RegExp(pattern.source, `${pattern.flags}g`);
-    for (const match of sentence.matchAll(regex)) {
-      const prefix = sentence.slice(0, match.index);
-      if (
-        BLOCKED_PRIOR_NEGATOR.test(prefix) ||
-        REPORTED_SOURCE_STATEMENT.test(prefix) ||
-        PRODUCT_BEHAVIOR_OR_CONDITIONAL_BLOCKER_PREFIX.test(prefix)
-      ) {
-        continue;
-      }
-      return true;
-    }
-    return false;
-  };
-  for (const sentence of sentences) {
-    if (sentence.endsWith("?")) continue;
-    if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) continue;
-    if (matcher(sentence, HARD_EXTERNAL_BLOCKER)) return true;
-    if (
-      ACTIVE_FAILURE_CONTEXT.test(sentence) &&
-      matcher(sentence, BLOCKED_OR_EXTERNAL_FAILURE_CAUSE)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function replyStatesExternalWaitOrOwnership(
-  assistantText: string | null | undefined,
-): boolean {
-  const cleaned = stripNonProseForAdmission(assistantText ?? "");
-  if (cleaned.length === 0) return false;
-  return (
-    reportWaitReason(cleaned) !== null ||
-    EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned) ||
-    WAITING_FOR_NAMED_PERSON.test(cleaned) ||
-    hasUnnegatedBlockedOrExternalFailure(cleaned)
-  );
-}
-
-function hasUnnegatedUnfinishedSentence(cleaned: string): boolean {
-  const sentences = cleaned
-    .split(/(?<=[.!?])\s+|\n+/u)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length > 0);
-  for (let index = 0; index < sentences.length; index += 1) {
-    const sentence = sentences[index]!;
-    if (sentence.endsWith("?")) continue;
-    if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) continue;
-    if (USER_ONLY_DEPENDENCY_SENTENCE.test(sentence)) continue;
-    if (THIRD_PARTY_POSSESSIVE_SUBJECT.test(sentence)) continue;
-    if (BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(sentence)) continue;
-    if (SCHEDULED_OR_BACKGROUND_COMPLETION.test(sentence)) continue;
-    const prevSentence = index > 0 ? sentences[index - 1]! : "";
-    const nextSentence = index + 1 < sentences.length ? sentences[index + 1]! : "";
-    if (
-      BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(prevSentence) ||
-      BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(nextSentence)
-    ) {
-      continue;
-    }
-    const match = EXPLICIT_UNFINISHED_DELIVERABLE.exec(sentence);
-    if (match === null) continue;
-    const prefix = sentence.slice(0, match.index);
-    if (
-      SENTENCE_PRIOR_NEGATOR.test(prefix) ||
-      REPORTED_SOURCE_STATEMENT.test(prefix) ||
-      /\b(?:that|which|who)\s+$/iu.test(prefix) ||
-      /\b(?:when|if|while|until|whenever|unless|whether)\b[^.!?;,\n]*$/iu.test(prefix)
-    ) {
-      continue;
-    }
-    return true;
-  }
-  return false;
-}
-
-export function hasExplicitPrematureStop(cleaned: string): boolean {
-  const sentences = cleaned
-    .split(/(?<=[.!?])\s+|\n+/u)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length > 0);
-  for (const sentence of sentences) {
-    if (sentence.endsWith("?")) continue;
-    if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) continue;
-    const match = EXPLICIT_PREMATURE_STOP.exec(sentence);
-    if (match === null) continue;
-    const prefix = sentence.slice(0, match.index);
-    if (REPORTED_SOURCE_STATEMENT.test(prefix)) continue;
-    return true;
-  }
-  return false;
-}
-
-export function detectUnfinishedWorkAdmission(
-  assistantText: string | null | undefined,
-  options?: { readonly requireExplicitPrematureStop?: boolean | undefined },
-): UnfinishedWorkAdmission {
-  const cleaned = stripNonProseForAdmission(assistantText ?? "");
-  if (cleaned.length === 0 || cleaned.endsWith("?")) {
-    return { matched: false, preservesPublicationHold: false };
-  }
-  if (
-    reportWaitReason(cleaned) !== null ||
-    EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned) ||
-    WAITING_FOR_NAMED_PERSON.test(cleaned) ||
-    REQUESTED_STOP_ACKNOWLEDGMENT.test(cleaned) ||
-    replyAsksUserOrNeedsApproval(cleaned)
-  ) {
-    return { matched: false, preservesPublicationHold: false };
-  }
-  const explicitPrematureStop = hasExplicitPrematureStop(cleaned);
-  if (options?.requireExplicitPrematureStop === true) {
-    return {
-      matched: explicitPrematureStop,
-      preservesPublicationHold: explicitPrematureStop && PUBLICATION_HOLD_PATTERN.test(cleaned),
-    };
-  }
-  if (!explicitPrematureStop && REVIEW_REPORT_CONTEXT.test(cleaned)) {
-    return { matched: false, preservesPublicationHold: false };
-  }
-  const matched = explicitPrematureStop || hasUnnegatedUnfinishedSentence(cleaned);
-  return {
-    matched,
-    preservesPublicationHold: matched && PUBLICATION_HOLD_PATTERN.test(cleaned),
-  };
-}
-
-export function unfinishedWorkContinuationPrompt(input: {
-  readonly kind: "increment" | "admission";
-  readonly incrementId?: string | undefined;
-  readonly remainingTaskIds?: ReadonlyArray<string> | undefined;
-  readonly preservesPublicationHold: boolean;
-}): string {
-  const holdRule = input.preservesPublicationHold
-    ? " Keep any user-set restriction intact (for example, keep publication and external posting on hold) while finishing all unblocked production, editing, and verification work."
-    : "";
-  if (input.kind === "increment" && input.incrementId !== undefined) {
-    const listed = (input.remainingTaskIds ?? []).slice(0, 8).join(", ");
-    const taskPart = listed.length > 0 ? ` (${listed})` : "";
-    return (
-      `Increment ${input.incrementId} still has unfinished tasks${taskPart} and this thread is unblocked. ` +
-      `Continue executing the remaining assigned work now instead of stopping early.${holdRule} ` +
-      `Stop only when the assigned work is finished and verified, or when a genuine user-only decision or blocker requires stopping (report it under **Blockers:** or ask_user).`
-    );
-  }
-  return (
-    `Your previous reply noted that assigned, unblocked work is still unfinished. ` +
-    `Continue executing and completing the remaining work now instead of stopping after a partial milestone or status reply.${holdRule} ` +
-    `Stop only when the deliverable is finished and verified, or when a genuine user-only decision or blocker requires stopping.`
-  );
-}
-
-export interface IncrementSiblingShellSlice {
-  readonly id: string;
-  readonly projectId: string;
-  readonly archivedAt: unknown;
-  readonly deletedAt?: unknown;
-  readonly settledAt: unknown;
-  readonly settledOverride: string | null;
-  readonly activeRunId: unknown;
-  readonly reviewOf?: unknown;
-  readonly routing?:
-    | {
-        readonly taskClass?: string | undefined;
-        readonly reviewFamily?: string | undefined;
-      }
-    | null
-    | undefined;
-}
-
-export function isEligibleIncrementOwnerSibling(
-  candidate: IncrementSiblingShellSlice,
-  projectId: string,
-  selfThreadId: string,
-): boolean {
-  return (
-    candidate.projectId === projectId &&
-    candidate.id !== selfThreadId &&
-    candidate.archivedAt === null &&
-    candidate.deletedAt == null &&
-    candidate.settledOverride !== "settled" &&
-    (candidate.settledOverride === "active" || candidate.settledAt === null) &&
-    candidate.reviewOf === undefined &&
-    candidate.routing?.taskClass !== "review" &&
-    candidate.routing?.reviewFamily === undefined
-  );
-}
-
-/**
- * Classifies sibling ownership of an increment:
- * - Review children are ignored (filtered by `isEligibleIncrementOwnerSibling`).
- * - An active non-review sibling with `binding === "manual"` owns the increment (idle manual siblings do not deadlock each other).
- * - A `binding === "claim"` sibling with `boundTaskId == null` (e.g. a delegated
- *   helper child) only blocks while actively running (`activeSiblingIds.has`),
- *   so an idle finished child never shuts off its parent's continuation.
- * - An active `binding === "claim"` sibling with a specific `boundTaskId` only
- *   claims that task ID.
- */
-export function resolveSiblingIncrementOwnership(input: {
-  readonly selfThreadId: string;
-  readonly incrementId: string;
-  readonly activeSiblingIds: ReadonlySet<string>;
-  readonly siblingEntries: ReadonlyArray<
-    Pick<ThreadIncrementProgress, "threadId" | "incrementId" | "binding" | "boundTaskId">
-  >;
-}): {
-  readonly siblingOwnsIncrement: boolean;
-  readonly siblingClaimedTaskIds: ReadonlySet<string>;
-} {
-  let siblingOwnsIncrement = false;
-  const siblingClaimedTaskIds = new Set<string>();
-  for (const entry of input.siblingEntries) {
-    if (entry.threadId === input.selfThreadId || entry.incrementId !== input.incrementId) {
-      continue;
-    }
-    if (
-      input.activeSiblingIds.has(entry.threadId) &&
-      (entry.binding === "manual" || (entry.binding === "claim" && entry.boundTaskId == null))
-    ) {
-      siblingOwnsIncrement = true;
-      break;
-    }
-    if (
-      entry.binding === "claim" &&
-      entry.boundTaskId != null &&
-      input.activeSiblingIds.has(entry.threadId)
-    ) {
-      siblingClaimedTaskIds.add(entry.boundTaskId);
-    }
-  }
-  return { siblingOwnsIncrement, siblingClaimedTaskIds };
 }

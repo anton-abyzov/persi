@@ -1217,5 +1217,27 @@ describe("fullAccessAskRefusal", () => {
         `expected process_step_approval refusal for: ${routine}`,
       ).toBe("process_step_approval");
     }
+
+    // Round 36: video launch/public-open and store-delist questions stay cards;
+    // local player open and desktop app hide stay refused as ordinary_computer_use.
+    for (const publishOrStoreQuestion of [
+      "Can I launch the video?",
+      "Should I open the video to everyone?",
+      "Can I hide the app from the store?",
+    ]) {
+      expect(
+        ask(publishOrStoreQuestion, [{ label: "Yes" }, { label: "No" }]),
+        `expected card kept for: ${publishOrStoreQuestion}`,
+      ).toBeNull();
+    }
+    for (const localComputerUse of [
+      "Can I open the video in QuickTime?",
+      "Can I hide QuickTime?",
+    ]) {
+      expect(
+        ask(localComputerUse, [{ label: "Yes" }, { label: "No" }])?.category,
+        `expected ordinary_computer_use refusal for: ${localComputerUse}`,
+      ).toBe("ordinary_computer_use");
+    }
   });
 });

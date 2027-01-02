@@ -1,8 +1,10 @@
 import { MessageId, ThreadId, type ThreadIncrementProgress } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { specweaveAgentScope } from "../provider/RuntimeInstructions.ts";
 import {
   decideUnfinishedWorkContinuation,
+  incrementRemainingTasksForContinuation,
   type UnfinishedWorkShellSlice,
   type UnfinishedWorkThreadSlice,
 } from "./unfinishedWorkContinuation.ts";
@@ -400,5 +402,299 @@ describe("live question cards, multi-line briefs, and conditional stop rules", (
         ordinaryInitialBrief,
       ).toBe("admission");
     }
+  });
+
+  it("scopes increment-before-task-list briefs and fails closed on unclassified task IDs (review round 36)", () => {
+    const fiveTaskIncrement = (statuses: ReadonlyArray<string>): ThreadIncrementProgress =>
+      ({
+        ...activeIncrement(),
+        tasks: statuses.map((status, idx) => ({
+          id: `T-0${idx + 1}`,
+          title: `Task ${idx + 1}`,
+          status,
+          criteria: [],
+          note: null,
+          leased: false,
+          changedAt: undefined,
+        })),
+      }) as unknown as ThreadIncrementProgress;
+
+    const scopedBriefs = [
+      "Implement increment 2143: T-01, T-02, T-03",
+      "Implement increment 2143 (T-01..T-03)",
+      "Implement increment 2143, tasks T-01 to T-03",
+      "Implement increment 2143. Tasks: T-01, T-02",
+      "Implement 2143 tasks 1-3",
+    ];
+    for (const brief of scopedBriefs) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", brief, "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: fiveTaskIncrement(["done", "done", "done", "planned", "planned"]),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Finished the assigned tasks.",
+          defersToParent: false,
+        }),
+        `done assigned tasks must stop for: ${brief}`,
+      ).toBeNull();
+
+      const pendingDecision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", brief, "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: fiveTaskIncrement(["done", "planned", "done", "planned", "planned"]),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Completed T-01.",
+        defersToParent: false,
+      });
+      expect(pendingDecision?.kind, brief).toBe("increment");
+      if (pendingDecision?.kind === "increment") {
+        expect(pendingDecision.remainingTaskIds, brief).toEqual(["T-02"]);
+      }
+    }
+
+    // Brief with unclassified task IDs fails closed instead of widening to T-04/T-05.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMsg(
+            "msg-1",
+            "Implement increment 2143 where T-01 and T-02 are the deliverables.",
+            "2027-01-01T10:00:00.000Z",
+          ),
+        ],
+        subagents: [],
+        increment: fiveTaskIncrement(["done", "done", "done", "planned", "planned"]),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Done with the deliverables.",
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // Incidental reference ("from T-03") does not block whole-increment continuation.
+    const incidentalDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [
+        personMsg(
+          "msg-1",
+          "Implement increment 2143. Use the schema from T-03.",
+          "2027-01-01T10:00:00.000Z",
+        ),
+      ],
+      subagents: [],
+      increment: fiveTaskIncrement(["done", "planned", "done", "planned", "planned"]),
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Finished T-01.",
+      defersToParent: false,
+    });
+    expect(incidentalDecision?.kind).toBe("increment");
+  });
+
+  it("keeps unrecognized person stops held across later steering and coordinator follow-ups (review round 36)", () => {
+    const coordinatorMsg = (id: string, text: string, createdAt: string) => ({
+      id: MessageId.make(id),
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+      scheduledTaskId: undefined,
+      senderThreadId: ThreadId.make("project-coordinator:proj-1"),
+      peerMessage: undefined,
+      text,
+      createdAt,
+    });
+
+    for (const stopText of [
+      "Don't do any more",
+      "That'll be all",
+      "I want to review it first",
+      "No need to keep working",
+      "Не работай дальше",
+      "Put a pin in this",
+    ]) {
+      // Followed by person steering ("Use the blue logo") -> stays stopped.
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+            { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", stopText, "2027-01-01T10:05:00.000Z"),
+            personMsg("msg-3", "Use the blue logo", "2027-01-01T10:10:00.000Z"),
+          ],
+          subagents: [],
+          increment: activeIncrement(),
+          completedRunId: "run-3",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Updated the logo.",
+          defersToParent: false,
+        }),
+        `person steering after stop: ${stopText}`,
+      ).toBeNull();
+
+      // Followed by project-coordinator directive -> stays stopped.
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+            { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", stopText, "2027-01-01T10:05:00.000Z"),
+            coordinatorMsg("msg-3", "Use the new API from PR 12", "2027-01-01T10:10:00.000Z"),
+          ],
+          subagents: [],
+          increment: activeIncrement(),
+          completedRunId: "run-3",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Noted the new API.",
+          defersToParent: false,
+        }),
+        `coordinator follow-up after stop: ${stopText}`,
+      ).toBeNull();
+    }
+
+    // Genuine person explicit resume lifts the hold.
+    const resumed = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+      ],
+      messages: [
+        personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "Put a pin in this", "2027-01-01T10:05:00.000Z"),
+        personMsg("msg-3", "Continue increment 2143", "2027-01-01T10:10:00.000Z"),
+      ],
+      subagents: [],
+      increment: activeIncrement(),
+      completedRunId: "run-3",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Picked up where we left off.",
+      defersToParent: false,
+    });
+    expect(resumed?.kind).toBe("increment");
+  });
+
+  it("ignores outside-assignment unfinished statements and preserves own multi-claimed leased tasks (review round 36)", () => {
+    for (const outsideReply of [
+      "The login bug is fixed and merged. The sibling increment 2150 is still unfinished.",
+      "Merged and shipped. The Android part is not finished yet; I filed increment 2150 for it.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Fix the login bug", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: outsideReply,
+          defersToParent: false,
+        }),
+        outsideReply,
+      ).toBeNull();
+    }
+
+    // Own multi-claimed leased task T-01 stays eligible even after T-02 finishes and overwrites boundTaskId.
+    const ownScope = specweaveAgentScope("thread-live-cards");
+    const otherScope = specweaveAgentScope("other-thread");
+    const multiClaimedIncrement = {
+      ...activeIncrement(),
+      boundTaskId: "T-02",
+      boundAt: "2027-01-01T10:10:00.000Z",
+      tasks: [
+        {
+          id: "T-01",
+          title: "First task",
+          status: "claimed",
+          owner: `claude@m5#${ownScope}`,
+          criteria: [],
+          note: null,
+          leased: true,
+          changedAt: "2027-01-01T10:01:00.000Z",
+        },
+        {
+          id: "T-02",
+          title: "Second task",
+          status: "done",
+          owner: `claude@m5#${ownScope}`,
+          criteria: [],
+          note: null,
+          leased: false,
+          changedAt: "2027-01-01T10:10:00.000Z",
+        },
+        {
+          id: "T-03",
+          title: "Third task owned by sibling",
+          status: "claimed",
+          owner: `claude@m5#${otherScope}`,
+          criteria: [],
+          note: null,
+          leased: true,
+          changedAt: "2027-01-01T10:02:00.000Z",
+        },
+      ],
+    } as unknown as ThreadIncrementProgress;
+
+    const remaining = incrementRemainingTasksForContinuation({
+      increment: multiClaimedIncrement,
+      pullRequests: [],
+    });
+    expect(remaining.map((task) => task.id)).toEqual(["T-01"]);
+
+    // Large 150-message x 6KB history completes cleanly and stays fast.
+    const pad = "Please keep the build green and preserve existing behavior. ".repeat(100);
+    const manyRuns = Array.from({ length: 150 }, (_, idx) => ({
+      id: `run-${idx + 1}`,
+      ordinal: idx + 1,
+      status: "completed",
+      userMessageId: `msg-${idx + 1}`,
+    }));
+    const manyMessages = Array.from({ length: 150 }, (_, idx) =>
+      personMsg(
+        `msg-${idx + 1}`,
+        idx === 0 ? `Implement increment 2143. ${pad}` : `Use the blue logo. ${pad}`,
+        `2027-01-01T10:${String(Math.floor(idx / 60)).padStart(2, "0")}:${String(idx % 60).padStart(2, "0")}.000Z`,
+      ),
+    );
+    const largeDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: manyRuns,
+      messages: manyMessages,
+      subagents: [],
+      increment: activeIncrement(),
+      completedRunId: "run-150",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Completed T-01.",
+      defersToParent: false,
+    });
+    expect(largeDecision?.kind).toBe("increment");
   });
 });

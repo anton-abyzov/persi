@@ -477,7 +477,7 @@ describe("unfinishedWorkContinuation review round 25 follow-ups", () => {
     ).join(", ");
     const longBrief = `Implement increment 2143: ${fiftyIds}. Merge when green.`;
     expect(extractExcludedIncrementTaskKeys(longBrief).size).toBe(0);
-    expect(extractAssignedIncrementTaskKeys(longBrief).size).toBe(0);
+    expect(extractAssignedIncrementTaskKeys(longBrief).size).toBe(50);
     const excluded50 = extractExcludedIncrementTaskKeys(`Skip ${fiftyIds}.`);
     expect(excluded50.size).toBe(50);
     expect(excluded50.has("task:1")).toBe(true);
