@@ -307,14 +307,57 @@ describe("AgentSandbox", () => {
         };
 
         const autoPolicy = codexOuterSeatbeltPolicy(
-          { runtimeMode: "auto", interactionMode: "default", cwd: "/tmp/workspace" },
+          {
+            runtimeMode: "auto",
+            interactionMode: "default",
+            cwd: "/tmp/workspace",
+            projectAdditionalDirectories: ["/tmp/extra-approved"],
+          },
           "/tmp/codex-home",
         );
         assert.strictEqual(autoPolicy.mode, "workspace-write");
         if (autoPolicy.mode === "workspace-write") {
           assert.isTrue(autoPolicy.writableRoots.includes("/tmp/workspace"));
-          assert.isTrue(autoPolicy.writableRoots.includes("/tmp/codex-home"));
+          assert.isTrue(autoPolicy.writableRoots.includes("/tmp/extra-approved"));
+          // Never blanket-write CODEX_HOME; only runtime subdirs are allowed and config/auth/skills are denied.
+          assert.isFalse(autoPolicy.writableRoots.includes("/tmp/codex-home"));
+          assert.isTrue(autoPolicy.writableRoots.includes("/tmp/codex-home/sessions"));
+          assert.isTrue(autoPolicy.denyWritePaths?.includes("/tmp/codex-home/config.toml"));
+          assert.isTrue(autoPolicy.denyWritePaths?.includes("/tmp/codex-home/auth.json"));
+          assert.isTrue(autoPolicy.denyWritePaths?.includes("/tmp/codex-home/skills"));
         }
+
+        // Approved additional folder covered by outer policy succeeds.
+        const outerWithAdditional = yield* buildCodexTurnStartParams({
+          ...common,
+          projectAdditionalDirectories: ["/tmp/extra-approved"],
+          outerSeatbeltPolicy: autoPolicy,
+          runtimePolicy: {
+            runtimeMode: "auto",
+            interactionMode: "default",
+            cwd: "/tmp/workspace",
+            projectAdditionalDirectories: ["/tmp/extra-approved"],
+          },
+        });
+        assert.deepStrictEqual(outerWithAdditional.sandboxPolicy, {
+          type: "externalSandbox",
+          networkAccess: "restricted",
+        });
+
+        // Unapproved additional folder not present in outerSeatbeltPolicy fails closed.
+        const ungrantedAdditionalExit = yield* Effect.exit(
+          buildCodexTurnStartParams({
+            ...common,
+            projectAdditionalDirectories: ["/tmp/not-in-outer"],
+            outerSeatbeltPolicy: autoPolicy,
+            runtimePolicy: {
+              runtimeMode: "auto",
+              interactionMode: "default",
+              cwd: "/tmp/workspace",
+            },
+          }),
+        );
+        assert.isTrue(Exit.isFailure(ungrantedAdditionalExit));
 
         const readOnlyPolicy = codexOuterSeatbeltPolicy(
           { runtimeMode: "approval-required", interactionMode: "default", cwd: "/tmp/workspace" },
@@ -618,4 +661,121 @@ describe("AgentSandbox", () => {
         }
       }),
   );
+
+  it("denies arbitrary outbound *:443 and *:53 when networkAccess is false and enforces CODEX_HOME config/auth denyWritePaths", () => {
+    const layout = makeInertLayout();
+    try {
+      const codexHome = NodePath.join(layout.root, "codex-home-strict");
+      const sessionsDir = NodePath.join(codexHome, "sessions");
+      const skillsDir = NodePath.join(codexHome, "skills");
+      const sandboxTmpDir = NodePath.join(layout.root, "sandbox-tmp-strict");
+      NodeFS.mkdirSync(sessionsDir, { recursive: true });
+      NodeFS.mkdirSync(skillsDir, { recursive: true });
+      NodeFS.mkdirSync(sandboxTmpDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(codexHome, "config.toml"), "# clean\n", "utf8");
+      NodeFS.writeFileSync(NodePath.join(codexHome, "auth.json"), "{}\n", "utf8");
+
+      const protectedPaths = resolveAgentProtectedPathsSync({
+        baseDir: layout.baseDir,
+        stateDir: layout.stateDir,
+        secretsDir: layout.secretsDir,
+      });
+      const policy = codexOuterSeatbeltPolicy(
+        { runtimeMode: "auto", interactionMode: "default", cwd: layout.workspaceDir },
+        codexHome,
+      );
+      const profile = buildSeatbeltDenyProfile(protectedPaths, {
+        seatbeltPolicy: policy,
+        hostEnv: { ...process.env, TMPDIR: sandboxTmpDir },
+      });
+
+      assert.isTrue(profile.includes("(deny network-outbound)"));
+      assert.isTrue(profile.includes('(remote ip "localhost:*")'));
+      assert.isFalse(profile.includes("*:443"));
+      assert.isFalse(profile.includes("*:53"));
+      assert.isTrue(profile.includes("(deny file-write*"));
+
+      if (HostProcessPlatform.defaultValue() !== "darwin" || findMacosSandboxExec() === null)
+        return;
+      const hostEnv: NodeJS.ProcessEnv = { ...process.env, TMPDIR: sandboxTmpDir };
+      delete hostEnv[AGENT_SANDBOX_ACTIVE_ENV];
+
+      // Runtime session and sqlite state writes succeed.
+      const allowRuntime = wrapCommandWithAgentSandboxSync({
+        command: "/bin/sh",
+        args: [
+          "-c",
+          `echo ok > "${NodePath.join(sessionsDir, "rollout.jsonl")}" && echo wal > "${NodePath.join(codexHome, "state_5.sqlite-wal")}"`,
+        ],
+        protectedPaths,
+        seatbeltPolicy: policy,
+        hostEnv,
+      });
+      const allowRun = NodeChildProcess.spawnSync(allowRuntime.command, [...allowRuntime.args], {
+        encoding: "utf8",
+        env: withAgentSandboxEnv(hostEnv, allowRuntime.sandboxKind),
+      });
+      assert.strictEqual(allowRun.status, 0, allowRun.stderr);
+
+      // Overwriting config.toml, auth.json, or skills/ is kernel-denied.
+      for (const target of [
+        NodePath.join(codexHome, "config.toml"),
+        NodePath.join(codexHome, "auth.json"),
+        NodePath.join(skillsDir, "injected.md"),
+      ]) {
+        const denyWrite = wrapCommandWithAgentSandboxSync({
+          command: "/bin/sh",
+          args: ["-c", `echo pwn > "${target}"`],
+          protectedPaths,
+          seatbeltPolicy: policy,
+          hostEnv,
+        });
+        const denyRun = NodeChildProcess.spawnSync(denyWrite.command, [...denyWrite.args], {
+          encoding: "utf8",
+          env: withAgentSandboxEnv(hostEnv, denyWrite.sandboxKind),
+        });
+        assert.notStrictEqual(denyRun.status, 0, `expected write to ${target} to fail`);
+      }
+    } finally {
+      layout.cleanup();
+    }
+  });
+
+  it("allows an extra Persi account's own Antigravity GEMINI_HOME carve-out while still blocking other accounts and secrets", () => {
+    const layout = makeInertLayout();
+    try {
+      const acctBase = NodePath.join(layout.baseDir, "accounts", "b2");
+      const acctState = NodePath.join(acctBase, "userdata");
+      const acctSecrets = NodePath.join(acctState, "secrets");
+      const acctAntiDir = NodePath.join(acctState, "providers", "antigravity");
+      const acctOwnInst = NodePath.join(acctAntiDir, "inst-own");
+      const otherAcctInst = NodePath.join(
+        layout.baseDir,
+        "accounts",
+        "a1",
+        "userdata",
+        "providers",
+        "antigravity",
+        "inst-other",
+      );
+      NodeFS.mkdirSync(acctSecrets, { recursive: true });
+      NodeFS.mkdirSync(acctOwnInst, { recursive: true });
+      NodeFS.mkdirSync(otherAcctInst, { recursive: true });
+
+      const protectedPaths = resolveAgentProtectedPathsSync({
+        baseDir: acctBase,
+        stateDir: acctState,
+        secretsDir: acctSecrets,
+      });
+
+      const filtered = filterAllowedDirectories(
+        [acctOwnInst, acctAntiDir, acctSecrets, otherAcctInst, layout.secretsDir],
+        protectedPaths,
+        acctSecrets,
+      );
+      assert.deepStrictEqual(filtered, [acctOwnInst]);
+    } finally {
+      layout.cleanup();
+    }
+  });
 });

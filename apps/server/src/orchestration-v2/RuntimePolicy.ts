@@ -488,6 +488,29 @@ export const layerFromProjectStore: Layer.Layer<
               }
             : {}),
           ...(projectSettingsUntrusted ? { projectSettingsUntrusted: true as const } : {}),
+          ...(() => {
+            if (narrow) return {};
+            const envFolders =
+              coordinatorProject?.workspaceSettings?.environment?.additionalFolders ?? [];
+            const leftAllowed = input.thread.leftProject?.additionalFolders;
+            const rawFolders =
+              leftAllowed === undefined
+                ? envFolders
+                : envFolders.filter((folder) => leftAllowed.includes(folder));
+            const projectRoot =
+              !input.thread.leftProject &&
+              missingProjectFolder === undefined &&
+              coordinatorProject?.workspaceRoot &&
+              coordinatorProject.workspaceRoot !== cwd
+                ? [coordinatorProject.workspaceRoot]
+                : [];
+            const dirs = [
+              ...new Set(
+                [...projectRoot, ...rawFolders].map((folder) => folder.trim()).filter(Boolean),
+              ),
+            ].toSorted();
+            return dirs.length > 0 ? { projectAdditionalDirectories: dirs } : {};
+          })(),
           ...(missingProjectFolder === undefined ? {} : { missingProjectFolder }),
         });
       }),

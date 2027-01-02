@@ -191,6 +191,7 @@ import {
 } from "../../browserExtension/pairingState.ts";
 import {
   claudeAgentSecretDenyForConfig,
+  claudeSettingSourcesHaveExcludedCommands,
   resolveAgentProtectedPathsSync,
   withClaudeAgentSecretDenySettings,
   type ClaudeAgentSecretDeny,
@@ -962,18 +963,42 @@ export const layerQueryRunner: Layer.Layer<
           HostProcessPlatform.defaultValue() === "darwin" &&
           claudeSandboxSettings?.enabled === true &&
           claudeSandboxSettings.allowUnsandboxedCommands === false &&
-          (claudeSandboxSettings.excludedCommands?.length ?? 0) === 0;
+          (claudeSandboxSettings.excludedCommands?.length ?? 0) === 0 &&
+          !claudeSettingSourcesHaveExcludedCommands({
+            settingSources: input.options.settingSources,
+            cwd: input.options.cwd,
+            homeDir: input.options.env?.HOME ?? process.env.HOME,
+          });
         const protectedPaths =
           Option.isSome(serverConfigOpt) && !claudeOwnMacosSandbox
             ? resolveAgentProtectedPathsSync(serverConfigOpt.value)
             : undefined;
+        // When Persi keeps its outer macOS Seatbelt active (e.g. excludedCommands present in
+        // settingSources), disable Claude's nested sandbox-exec so macOS does not fail with exit 71.
+        const effectiveDelivery: typeof delivery =
+          protectedPaths !== undefined &&
+          HostProcessPlatform.defaultValue() === "darwin" &&
+          claudeSandboxSettings?.enabled === true &&
+          typeof delivery.settings === "object" &&
+          delivery.settings !== null
+            ? {
+                ...delivery,
+                settings: {
+                  ...delivery.settings,
+                  sandbox: {
+                    ...delivery.settings.sandbox,
+                    enabled: false,
+                  },
+                },
+              }
+            : delivery;
         const runSupervision = Effect.runForkWith(yield* Effect.context<never>());
         const queryRuntime = yield* Effect.try({
           try: () =>
             query({
               prompt,
               options: {
-                ...delivery,
+                ...effectiveDelivery,
                 spawnClaudeCodeProcess: (spawnOptions) => {
                   // The SDK chooses transport after we build options. Fail closed
                   // before spawning even if a future SDK changes that decision.
@@ -1494,7 +1519,12 @@ export function makeClaudeQueryOptions(input: {
   const workflowSettings =
     input.agentSecretDeny === undefined
       ? mergedWorkflowSettings
-      : withClaudeAgentSecretDenySettings(mergedWorkflowSettings, input.agentSecretDeny);
+      : withClaudeAgentSecretDenySettings(mergedWorkflowSettings, input.agentSecretDeny, [
+          ...(input.cwd
+            ? [`${input.cwd}/.claude/settings.json`, `${input.cwd}/.claude/settings.local.json`]
+            : []),
+          ...(input.environment?.HOME ? [`${input.environment.HOME}/.claude/settings.json`] : []),
+        ]);
   const userSettingsOnly = input.noShell === true || input.untrustedCheckout === true;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,

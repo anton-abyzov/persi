@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure, ThreadId } from "@specweave-studio/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -36,7 +37,13 @@ export interface McpLaunchBudgetOptions {
 }
 
 export type McpLaunchBudgetAcquisition =
-  | { readonly allowed: true; readonly release: (releaseNowMs?: number) => void }
+  | {
+      readonly allowed: true;
+      readonly release: (
+        releaseNowMs?: number,
+        options?: { readonly refundRate?: boolean },
+      ) => void;
+    }
   | {
       readonly allowed: false;
       readonly reason: "concurrency" | "rate";
@@ -82,6 +89,7 @@ export function extractLaunchedThreadIds(result: unknown): ReadonlyArray<string>
   };
   addIfNonEmpty(result.threadId);
   addIfNonEmpty(result.childThreadId);
+  addIfNonEmpty(result.targetThreadId);
   for (const key of ["threads", "tasks"] as const) {
     const list = result[key];
     if (!Array.isArray(list)) continue;
@@ -92,6 +100,7 @@ export function extractLaunchedThreadIds(result: unknown): ReadonlyArray<string>
       if (entryStatus !== undefined && TERMINAL_LAUNCH_STATUSES.has(entryStatus)) continue;
       addIfNonEmpty(entry.threadId);
       addIfNonEmpty(entry.childThreadId);
+      addIfNonEmpty(entry.targetThreadId);
     }
   }
   return [...found];
@@ -224,12 +233,24 @@ export class McpLaunchBudgetTracker {
     this.#buckets.set(tokenKey, bucket);
 
     let released = false;
-    const release = (releaseNowMs: number = resolvedNowMs) => {
+    const release = (
+      releaseNowMs: number = resolvedNowMs,
+      options?: { readonly refundRate?: boolean },
+    ) => {
       if (released) return;
       released = true;
       const current = this.#buckets.get(tokenKey);
       if (current === undefined) return;
       current.active = Math.max(0, current.active - slots);
+      if (options?.refundRate === true) {
+        let remaining = slots;
+        for (let idx = current.timestamps.length - 1; idx >= 0 && remaining > 0; idx -= 1) {
+          if (current.timestamps[idx] === resolvedNowMs) {
+            current.timestamps.splice(idx, 1);
+            remaining -= 1;
+          }
+        }
+      }
       this.#pruneBucket(current, releaseNowMs);
       this.#maybeDeleteBucket(tokenKey, current);
     };
@@ -311,7 +332,7 @@ export function guardLaunchBudgetCallers<H>(
                   for (const threadId of tracked) {
                     const shell = yield* threadsOpt.value
                       .getThreadShell(ThreadId.make(threadId))
-                      .pipe(Effect.orElseSucceed(() => null));
+                      .pipe(Effect.catchCause(() => Effect.succeed(null)));
                     if (shell === null || shell.deletedAt !== null || shell.activeRunId === null) {
                       finished.push(threadId);
                     }
@@ -354,9 +375,13 @@ export function guardLaunchBudgetCallers<H>(
                       ),
                     ),
                   ),
-                (release) =>
+                (release, exit) =>
                   Effect.clockWith((clock) => clock.currentTimeMillis).pipe(
-                    Effect.tap((releaseNowMs) => Effect.sync(() => release(releaseNowMs))),
+                    Effect.tap((releaseNowMs) =>
+                      Effect.sync(() =>
+                        release(releaseNowMs, { refundRate: Exit.isFailure(exit) }),
+                      ),
+                    ),
                     Effect.asVoid,
                   ),
               );

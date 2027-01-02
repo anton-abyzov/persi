@@ -125,6 +125,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    * thread's load key is unchanged.
    */
   projectSettingsUntrusted: Schema.optional(Schema.Literal(true)),
+  /** Approved additional folders for the project, passed to session-level OS sandboxes (e.g. macOS Codex). */
+  projectAdditionalDirectories: Schema.optional(Schema.Array(Schema.String)),
   /**
    * The project's attached folder is not there now (deleted, or a link onto a drive that
    * is not connected), so this turn runs in the project's app-managed folder: `cwd` is

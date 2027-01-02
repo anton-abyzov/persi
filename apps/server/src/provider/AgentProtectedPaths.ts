@@ -55,6 +55,8 @@ export interface AgentProtectedPaths {
    * gets the same entries as this server's own, plus its Electron profile.
    */
   readonly accountHomes?: string | undefined;
+  /** This server account's own `<stateDir>/providers/antigravity` root, for scoped GEMINI_HOME carve-outs. */
+  readonly ownAntigravityDir?: string | undefined;
 }
 
 /** The credential stores of one home with state folder `stateDir`. */
@@ -96,26 +98,50 @@ const accountHomeStores = (path: AgentPathOps, baseDir: string): AgentProtectedP
  * accounts' homes on this computer: an extra account's server also guards its root home.
  */
 export function agentProtectedPathsForConfig(
-  config: Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "secretsDir">,
+  config: Partial<
+    Pick<ServerConfig.ServerConfig["Service"], "baseDir" | "stateDir" | "secretsDir">
+  >,
   path: AgentPathOps,
 ): AgentProtectedPaths {
-  const own = homeCredentialStores(path, config);
-  const { id, root } = accountOfHome(config.baseDir);
-  const accountHomes = path.join(serviceAppRoot(config.baseDir) ?? root, ACCOUNT_HOMES_DIRECTORY);
-  if (id === MAIN_ACCOUNT_ID) return { ...own, accountHomes };
+  const stateDir =
+    typeof config.stateDir === "string" && config.stateDir.length > 0 ? config.stateDir : undefined;
+  const baseDir =
+    typeof config.baseDir === "string" && config.baseDir.length > 0
+      ? config.baseDir
+      : stateDir !== undefined
+        ? path.dirname(stateDir)
+        : undefined;
+  const secretsDir =
+    typeof config.secretsDir === "string" && config.secretsDir.length > 0
+      ? config.secretsDir
+      : stateDir !== undefined
+        ? path.join(stateDir, "secrets")
+        : undefined;
+  if (stateDir === undefined || baseDir === undefined || secretsDir === undefined) {
+    return {
+      directories: secretsDir !== undefined ? [secretsDir] : [],
+      files: [],
+    };
+  }
+  const own = homeCredentialStores(path, { baseDir, stateDir, secretsDir });
+  const ownAntigravityDir = path.join(stateDir, "providers", "antigravity");
+  const { id, root } = accountOfHome(baseDir);
+  const accountHomes = path.join(serviceAppRoot(baseDir) ?? root, ACCOUNT_HOMES_DIRECTORY);
+  if (id === MAIN_ACCOUNT_ID) return { ...own, accountHomes, ownAntigravityDir };
   // The main account's server runs in the root or in an installed service's home inside it.
-  const main = [root, ...serviceHomesIn(root)].map((baseDir) => {
-    const stateDir = path.join(baseDir, "userdata");
+  const main = [root, ...serviceHomesIn(root)].map((mainBaseDir) => {
+    const mainStateDir = path.join(mainBaseDir, "userdata");
     return homeCredentialStores(path, {
-      baseDir,
-      stateDir,
-      secretsDir: path.join(stateDir, "secrets"),
+      baseDir: mainBaseDir,
+      stateDir: mainStateDir,
+      secretsDir: path.join(mainStateDir, "secrets"),
     });
   });
   return {
     directories: [...own.directories, ...main.flatMap((home) => home.directories)],
     files: [...own.files, ...main.flatMap((home) => home.files)],
     accountHomes,
+    ownAntigravityDir,
   };
 }
 
@@ -138,6 +164,7 @@ const withAccountHomes = Effect.fnUntraced(function* (
     directories: [...paths.directories, ...homes.flatMap((home) => home.directories)],
     files: [...paths.files, ...homes.flatMap((home) => home.files)],
     accountHomes: paths.accountHomes,
+    ownAntigravityDir: paths.ownAntigravityDir,
   } satisfies AgentProtectedPaths;
 });
 
@@ -220,6 +247,7 @@ export const expandAgentProtectedPaths = Effect.fn("AgentProtectedPaths.expand")
     directories: yield* expand(paths.directories),
     files: yield* expand(paths.files),
     accountHomes: paths.accountHomes,
+    ownAntigravityDir: paths.ownAntigravityDir,
   } satisfies AgentProtectedPaths;
 });
 
@@ -457,10 +485,15 @@ export function makeClaudeAgentSecretDeny(
 export function withClaudeAgentSecretDenySettings(
   settings: ClaudeSdkSettings,
   deny: ClaudeAgentSecretDeny,
+  extraDenyWrite?: ReadonlyArray<string>,
 ): ClaudeSdkSettings {
   const permissions = settings.permissions ?? {};
   const sandbox = settings.sandbox ?? {};
   const filesystem = sandbox.filesystem ?? {};
+  const denyWritePaths =
+    sandbox.enabled === true && extraDenyWrite !== undefined && extraDenyWrite.length > 0
+      ? [...deny.sandboxPaths, ...extraDenyWrite]
+      : deny.sandboxPaths;
   return {
     ...settings,
     permissions: { ...permissions, deny: union(permissions.deny, deny.rules) },
@@ -470,10 +503,64 @@ export function withClaudeAgentSecretDenySettings(
       filesystem: {
         ...filesystem,
         denyRead: union(filesystem.denyRead, deny.sandboxPaths),
-        denyWrite: union(filesystem.denyWrite, deny.sandboxPaths),
+        denyWrite: union(filesystem.denyWrite, denyWritePaths),
       },
     },
   };
+}
+
+/**
+ * Inspects active Claude Code `settingSources` files on disk for any
+ * `sandbox.excludedCommands` entry. Fails closed (returns `true`) if an
+ * existing settings file cannot be read or parsed, so Persi keeps its outer
+ * macOS Seatbelt active rather than trusting an unsandboxed command escape.
+ */
+export function claudeSettingSourcesHaveExcludedCommands(input: {
+  readonly settingSources?: ReadonlyArray<string> | undefined;
+  readonly cwd?: string | undefined;
+  readonly homeDir?: string | undefined;
+}): boolean {
+  const sources = new Set(input.settingSources ?? ["user", "project", "local"]);
+  const candidateFiles: Array<string> = [];
+  const home = input.homeDir?.trim();
+  const cwd = input.cwd?.trim();
+  if (sources.has("user") && home) {
+    candidateFiles.push(NodePath.join(home, ".claude", "settings.json"));
+  }
+  if (sources.has("project") && cwd) {
+    candidateFiles.push(NodePath.join(cwd, ".claude", "settings.json"));
+  }
+  if (sources.has("local") && cwd) {
+    candidateFiles.push(NodePath.join(cwd, ".claude", "settings.local.json"));
+  }
+  for (const filePath of candidateFiles) {
+    let raw: string;
+    try {
+      raw = NodeFS.readFileSync(filePath, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") continue;
+      return true;
+    }
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        return true;
+      }
+      const sandbox = (parsed as { readonly sandbox?: unknown }).sandbox;
+      if (sandbox === undefined || sandbox === null) continue;
+      if (typeof sandbox !== "object" || Array.isArray(sandbox)) return true;
+      const excluded = (sandbox as { readonly excludedCommands?: unknown }).excludedCommands;
+      if (
+        Array.isArray(excluded) ? excluded.length > 0 : excluded !== undefined && excluded !== null
+      ) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** The Claude deny settings for this server's real (and link-resolved) credential paths. */
@@ -583,5 +670,6 @@ export function resolveAgentProtectedPathsSync(
     directories: expand(directories),
     files: expand(files),
     accountHomes: base.accountHomes,
+    ownAntigravityDir: base.ownAntigravityDir,
   };
 }

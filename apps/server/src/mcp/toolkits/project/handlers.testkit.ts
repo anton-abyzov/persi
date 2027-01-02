@@ -25,6 +25,8 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+let nextClientLaunchHarnessSession = 0;
+
 /** A client-session caller of the project toolkit, with launches recorded instead of run. */
 export const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
@@ -33,16 +35,17 @@ export const clientLaunchHarness = (input: {
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly taskRouting?: Partial<TaskRoutingSettings>;
 }) => {
+  const sessionId = `session-${++nextClientLaunchHarnessSession}`;
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus" };
   const layerDependencies = Layer.mergeAll(
     NodeCrypto.layer,
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("environment"),
-      requestNamespace: "client:session-1",
+      requestNamespace: `client:${sessionId}`,
       thread: undefined,
       client: {
-        sessionId: "session-1",
+        sessionId,
         label: "Claude Code",
         access: input.runtimeModeCeiling,
       },

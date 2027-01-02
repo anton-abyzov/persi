@@ -316,11 +316,11 @@ describe("McpStaticTokenAccess (2154 T-03)", () => {
             projectListCalls += 1;
             const page: {
               readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly name: string }>;
-              readonly nextCursor: string | null;
+              readonly nextCursor: number | null;
             } =
-              params.cursor === "page-2"
+              params.cursor === 100
                 ? { projects: [{ id: PROJ_A, name: "Page2Allowed" }], nextCursor: null }
-                : { projects: [{ id: PROJ_B, name: "Page1Other" }], nextCursor: "page-2" };
+                : { projects: [{ id: PROJ_B, name: "Page1Other" }], nextCursor: 100 };
             return Effect.succeed(page);
           },
         };

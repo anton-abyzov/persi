@@ -249,7 +249,7 @@ describe("McpLaunchBudget", () => {
             studio_thread_fork: (params: { readonly id: string }) =>
               Effect.sync(() => {
                 runningThreads.add(params.id);
-                return { threadId: params.id, status: "running" };
+                return { sequence: 1, targetThreadId: params.id };
               }),
             run_scheduled_task_now: (params: { readonly id: string }) =>
               Effect.sync(() => {
@@ -284,7 +284,49 @@ describe("McpLaunchBudget", () => {
         const allowed = yield* handlers
           .studio_thread_fork({ id: "thr_async_3" })
           .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope));
-        assert.deepStrictEqual(allowed, { threadId: "thr_async_3", status: "running" });
+        assert.deepStrictEqual(allowed, { sequence: 1, targetThreadId: "thr_async_3" });
+      }),
+  );
+
+  it.effect(
+    "refunds sliding-window rate budget when a launch fails validation without starting a thread",
+    () =>
+      Effect.gen(function* () {
+        const tracker = new McpLaunchBudgetTracker({
+          maxConcurrent: 2,
+          maxPerWindow: 2,
+          windowMs: 60_000,
+        });
+        const handlers = guardLaunchBudgetCallers(
+          {
+            studio_thread_launch: (params: { readonly fail?: boolean }) =>
+              params.fail
+                ? Effect.fail(
+                    new OrchestratorMcpFailure({
+                      code: "invalid_request",
+                      message: "bad worktree",
+                    }),
+                  )
+                : Effect.succeed({ threadId: "thr_ok", status: "completed" }),
+          },
+          tracker,
+        );
+        const scope = makeStaticScope("tok_refund");
+        for (let i = 0; i < 4; i += 1) {
+          const res = yield* Effect.exit(
+            handlers
+              .studio_thread_launch({ fail: true })
+              .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope)),
+          );
+          assert.isTrue(Exit.isFailure(res));
+        }
+        const nowMs = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+        assert.strictEqual(tracker.snapshot("client:tok_refund", nowMs).recentCount, 0);
+        const ok = yield* handlers
+          .studio_thread_launch({})
+          .pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, scope));
+        assert.deepStrictEqual(ok, { threadId: "thr_ok", status: "completed" });
+        assert.strictEqual(tracker.snapshot("client:tok_refund", nowMs).recentCount, 1);
       }),
   );
 });

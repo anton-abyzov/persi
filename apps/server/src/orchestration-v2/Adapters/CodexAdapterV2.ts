@@ -129,11 +129,13 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import {
+  canonicalRealpath,
   isMacosAgentSandboxAvailable,
   withAgentSandboxEnv,
   wrapCommandWithAgentSandbox,
   type AgentSandboxSeatbeltPolicy,
 } from "../../provider/AgentSandbox.ts";
+import { startCodexApiProxy } from "../../provider/CodexApiProxy.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import { ownMachineLabel } from "../../fleet/machineNames.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -821,6 +823,66 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
+const CODEX_HOME_RUNTIME_SUBDIRS = [
+  "sessions",
+  "log",
+  "tmp",
+  ".tmp",
+  "sqlite",
+  "cache",
+  "shell_snapshots",
+  "thread-writer-locks",
+  "mcp-oauth-locks",
+  "app-server-control",
+  "app-server-daemon",
+  "archived_sessions",
+  "attachments",
+  "generated_images",
+  "visualizations",
+] as const;
+
+const CODEX_HOME_DENY_WRITE_ENTRIES = [
+  "config.toml",
+  "auth.json",
+  "auth.json.lock",
+  "auth.lock",
+  "AGENTS.md",
+  "skills",
+  "hooks",
+  "rules",
+  "agents",
+  "plugins",
+  "packages",
+  "vendor_imports",
+] as const;
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripTrailingSlash(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.length > 1 ? trimmed.replace(/\/+$/, "") : trimmed;
+}
+
+function pathVariants(target: string): ReadonlyArray<string> {
+  const normalized = stripTrailingSlash(target);
+  if (normalized.length === 0) return [];
+  const canonical = stripTrailingSlash(canonicalRealpath(normalized));
+  return canonical === normalized ? [normalized] : [normalized, canonical];
+}
+
+function isRootCoveredByOuter(root: string, outerRoots: ReadonlyArray<string>): boolean {
+  const rootVariants = pathVariants(root);
+  if (rootVariants.length === 0) return true;
+  const outerVariants = outerRoots.flatMap(pathVariants);
+  return rootVariants.some((candidate) =>
+    outerVariants.some(
+      (outer) => candidate === outer || candidate.startsWith(`${outer}/`) || outer === "/",
+    ),
+  );
+}
+
 export function codexOuterSeatbeltPolicy(
   runtimePolicy: ProviderAdapterV2RuntimePolicy,
   codexHome?: string,
@@ -839,14 +901,31 @@ export function codexOuterSeatbeltPolicy(
   const home = environment?.HOME?.trim();
   const resolvedCodexHome =
     codexHome?.trim() || environment?.CODEX_HOME?.trim() || (home ? `${home}/.codex` : undefined);
-  const codexHomeRoots = resolvedCodexHome ? [resolvedCodexHome] : [];
+  const normalizedCodexHome = resolvedCodexHome ? stripTrailingSlash(resolvedCodexHome) : undefined;
+  // Never grant blanket write access to CODEX_HOME (protects config.toml, auth.json, skills, hooks).
+  const codexRuntimeRoots =
+    normalizedCodexHome === undefined
+      ? []
+      : CODEX_HOME_RUNTIME_SUBDIRS.map((sub) => `${normalizedCodexHome}/${sub}`);
+  const codexHomeVariants =
+    normalizedCodexHome === undefined ? [] : pathVariants(normalizedCodexHome);
+  const codexRuntimeRegexes = codexHomeVariants.map(
+    (homePath) =>
+      `^${escapeRegexLiteral(homePath)}/(\\.codex-global-state\\..*|\\.sqlite-maintenance\\.lock|(state|logs|thread_history|turn_metadata|queue|memories|goals)_[0-9]+\\.sqlite.*|models_cache\\.json.*|session_index\\.jsonl.*|history\\.jsonl.*|version\\.json.*)$`,
+  );
+  const codexDenyWritePaths =
+    normalizedCodexHome === undefined
+      ? []
+      : CODEX_HOME_DENY_WRITE_ENTRIES.map((entry) => `${normalizedCodexHome}/${entry}`);
   if (policyType === "dangerFullAccess") {
     return { mode: "full-access" };
   }
   if (policyType === "readOnly") {
     return {
       mode: "read-only",
-      writableRoots: codexHomeRoots,
+      writableRoots: codexRuntimeRoots,
+      writableRegexes: codexRuntimeRegexes,
+      denyWritePaths: codexDenyWritePaths,
       networkAccess: raw?.networkAccess === true,
     };
   }
@@ -854,13 +933,16 @@ export function codexOuterSeatbeltPolicy(
     ...new Set([
       ...(runtimePolicy.cwd ? [runtimePolicy.cwd] : []),
       ...(runtimePolicy.userProjectRoot ? [runtimePolicy.userProjectRoot] : []),
+      ...(runtimePolicy.projectAdditionalDirectories ?? []),
       ...(Array.isArray(raw?.writableRoots) ? raw.writableRoots : []),
-      ...codexHomeRoots,
+      ...codexRuntimeRoots,
     ]),
   ];
   return {
     mode: "workspace-write",
     writableRoots,
+    writableRegexes: codexRuntimeRegexes,
+    denyWritePaths: codexDenyWritePaths,
     networkAccess: raw?.networkAccess === true,
   };
 }
@@ -876,10 +958,15 @@ export function isOuterSeatbeltSufficient(
     );
   }
   if (requested.type === "workspaceWrite") {
-    return (
-      (outer.mode === "workspace-write" || outer.mode === "read-only") &&
-      (outer.networkAccess !== true || requested.networkAccess === true)
-    );
+    if (outer.mode !== "workspace-write" && outer.mode !== "read-only") return false;
+    if (outer.networkAccess === true && requested.networkAccess !== true) return false;
+    if (outer.mode === "workspace-write" && Array.isArray(requested.writableRoots)) {
+      const outerRoots = outer.writableRoots ?? [];
+      for (const root of requested.writableRoots) {
+        if (!isRootCoveredByOuter(root, outerRoots)) return false;
+      }
+    }
+    return true;
   }
   return true;
 }
@@ -2059,6 +2146,29 @@ export const layerAppServerClientFactory: Layer.Layer<
             input.settings.homePath,
             environment,
           );
+          const proxyEnv =
+            isMacosAgentSandboxAvailable() &&
+            seatbeltPolicy.mode !== "full-access" &&
+            seatbeltPolicy.networkAccess !== true
+              ? yield* startCodexApiProxy({ scope, environment }).pipe(
+                  Effect.map((proxy) => ({
+                    HTTPS_PROXY: proxy.proxyUrl,
+                    https_proxy: proxy.proxyUrl,
+                    NO_PROXY: "localhost,127.0.0.1,::1",
+                    no_proxy: "localhost,127.0.0.1,::1",
+                  })),
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderAdapterOpenSessionError({
+                        driver: CODEX_PROVIDER,
+                        providerSessionId: input.providerSessionId,
+                        cause,
+                      }),
+                  ),
+                )
+              : undefined;
+          const spawnEnvironment =
+            proxyEnv === undefined ? environment : { ...environment, ...proxyEnv };
           const { command, sandboxKind } = yield* makeCodexAppServerSpawnCommandWithSandbox({
             command: input.settings.binaryPath || "codex",
             // Shell commands get the same identity even when the user's
@@ -2070,7 +2180,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               ),
               ...codexShellEnvironmentArgs(identity),
             ],
-            env: environment,
+            env: spawnEnvironment,
             seatbeltPolicy,
           });
           // Lowered priority; its MCP servers and tool processes are reaped after it closes.

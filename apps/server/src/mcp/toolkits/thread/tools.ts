@@ -366,7 +366,7 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
  */
 export const CliCredentialTool = Tool.make("studio_cli_credential", {
   description:
-    "Only when this thread's shell has no SPECWITHCODE_THREAD_MCP_AUTHORIZATION (Cursor and OpenCode 2 threads) and a `specweave-studio` command is needed: returns a CLI credential for this thread. It reaches only this thread's project on this machine, at this thread's current permission mode, and expires after 15 minutes. Prefix that one command with both variables, for example `SPECWITHCODE_THREAD_MCP_URL=... SPECWITHCODE_THREAD_MCP_AUTHORIZATION=... specweave-studio thread list`; never write them to a file or repeat them in a reply. Prefer the studio-code tools themselves.",
+    "Only when this shell lacks SPECWITHCODE_THREAD_MCP_AUTHORIZATION (Cursor, OpenCode 2) and a `persi` CLI call is needed: returns a 15-minute CLI credential scoped to this thread's project and mode. Prefix that one command with both env vars; never write or repeat them. Prefer studio-code tools.",
   // No `parameters`: Tool.make defaults to Tool.EmptyParams.
   success: Schema.Struct({
     env: Schema.Struct({

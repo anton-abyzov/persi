@@ -16,6 +16,7 @@ import {
   claudeRulePath,
   isAgentProtectedPath,
   makeAgentPathGuard,
+  claudeSettingSourcesHaveExcludedCommands,
   withClaudeAgentSecretDenySettings,
   type AgentPathOps,
 } from "./AgentProtectedPaths.ts";
@@ -330,5 +331,85 @@ describe("AgentProtectedPaths", () => {
       { rules: [], sandboxPaths: ["/s/secrets"] },
     );
     assert.equal(forced.sandbox?.allowUnsandboxedCommands, false);
+
+    // Extra denyWrite paths (e.g. .claude/settings*.json) are merged without duplicates.
+    const withSettingsDeny = withClaudeAgentSecretDenySettings(
+      { sandbox: { enabled: true } },
+      { rules: [], sandboxPaths: ["/s/secrets"] },
+      ["/repo/.claude/settings.json", "/repo/.claude/settings.local.json"],
+    );
+    assert.deepEqual(withSettingsDeny.sandbox?.filesystem?.denyWrite, [
+      "/s/secrets",
+      "/repo/.claude/settings.json",
+      "/repo/.claude/settings.local.json",
+    ]);
   });
+
+  it.effect(
+    "detects sandbox.excludedCommands in user/project/local Claude setting sources and fails closed on invalid JSON",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "claude-settings-excl-" });
+        const homeDir = path.join(root, "home");
+        const repoDir = path.join(root, "repo");
+        NodeFS.mkdirSync(path.join(homeDir, ".claude"), { recursive: true });
+        NodeFS.mkdirSync(path.join(repoDir, ".claude"), { recursive: true });
+
+        // Missing settings files -> false (no excluded commands).
+        assert.isFalse(
+          claudeSettingSourcesHaveExcludedCommands({
+            settingSources: ["user", "project", "local"],
+            cwd: repoDir,
+            homeDir,
+          }),
+        );
+
+        // Clean settings with empty excludedCommands -> false.
+        NodeFS.writeFileSync(
+          path.join(homeDir, ".claude", "settings.json"),
+          JSON.stringify({ sandbox: { excludedCommands: [] } }),
+          "utf8",
+        );
+        assert.isFalse(
+          claudeSettingSourcesHaveExcludedCommands({
+            settingSources: ["user", "project", "local"],
+            cwd: repoDir,
+            homeDir,
+          }),
+        );
+
+        // Repo local settings defines excludedCommands -> true when "local" is active, false when only "user".
+        NodeFS.writeFileSync(
+          path.join(repoDir, ".claude", "settings.local.json"),
+          JSON.stringify({ sandbox: { excludedCommands: ["docker"] } }),
+          "utf8",
+        );
+        assert.isTrue(
+          claudeSettingSourcesHaveExcludedCommands({
+            settingSources: ["user", "project", "local"],
+            cwd: repoDir,
+            homeDir,
+          }),
+        );
+        assert.isFalse(
+          claudeSettingSourcesHaveExcludedCommands({
+            settingSources: ["user"],
+            cwd: repoDir,
+            homeDir,
+          }),
+        );
+
+        // Malformed JSON in user settings -> fails closed (true).
+        NodeFS.writeFileSync(path.join(homeDir, ".claude", "settings.json"), "{broken", "utf8");
+        assert.isTrue(
+          claudeSettingSourcesHaveExcludedCommands({
+            settingSources: ["user"],
+            cwd: repoDir,
+            homeDir,
+          }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
 });

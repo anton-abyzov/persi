@@ -223,7 +223,6 @@ it.effect("a webhook delivery after the handoff runs nothing, not even its check
     const task = yield* alpha.seed({
       threadId: WORKER,
       schedule: { type: "webhook" },
-      check: { command: "true" },
     });
     assert.isDefined(task.webhook);
     const refused = yield* deliver(alpha, task);
@@ -270,7 +269,6 @@ it.effect("a webhook delivery while the takeover's answer is lost runs nothing, 
     const task = yield* alpha.seed({
       threadId: WORKER,
       schedule: { type: "webhook" },
-      check: { command: "true" },
     });
     // The other machine may run the worker now: nothing starts here, not even the check.
     const waited = yield* deliver(alpha, task);

@@ -45,11 +45,15 @@ export type AgentSandboxSeatbeltPolicy =
   | {
       readonly mode: "workspace-write";
       readonly writableRoots: ReadonlyArray<string>;
+      readonly writableRegexes?: ReadonlyArray<string> | undefined;
+      readonly denyWritePaths?: ReadonlyArray<string> | undefined;
       readonly networkAccess?: boolean | undefined;
     }
   | {
       readonly mode: "read-only";
       readonly writableRoots?: ReadonlyArray<string> | undefined;
+      readonly writableRegexes?: ReadonlyArray<string> | undefined;
+      readonly denyWritePaths?: ReadonlyArray<string> | undefined;
       readonly networkAccess?: boolean | undefined;
     };
 
@@ -113,7 +117,14 @@ function escapeSbplString(value: string): string | null {
   return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }
 
-function canonicalRealpath(target: string): string {
+/** Sanitizes a regex pattern for macOS Seatbelt SBPL `#"..."` regex literals without doubling regex escapes. */
+function escapeSbplRegex(value: string): string | null {
+  if (value.length === 0 || value.includes("\0") || value.includes("\r") || value.includes("\n"))
+    return null;
+  return value.replaceAll('"', '\\"');
+}
+
+export function canonicalRealpath(target: string): string {
   const resolved = NodePath.resolve(target);
   try {
     return NodeFS.realpathSync(resolved);
@@ -176,6 +187,15 @@ export function filterAllowedDirectories(
             canonicalRealpath(protectedPaths.accountHomes),
           ]),
         ];
+  const ownAntigravityRoots =
+    protectedPaths.ownAntigravityDir === undefined
+      ? []
+      : [
+          ...new Set([
+            NodePath.resolve(protectedPaths.ownAntigravityDir),
+            canonicalRealpath(protectedPaths.ownAntigravityDir),
+          ]),
+        ];
 
   const safe = allowDirectories.filter((raw) => {
     const trimmed = raw.trim();
@@ -197,7 +217,11 @@ export function filterAllowedDirectories(
       ) {
         return false;
       }
+      const isOwnAntigravityChild = ownAntigravityRoots.some((ownRoot) =>
+        isStrictlyInside(ownRoot, candidate),
+      );
       if (
+        !isOwnAntigravityChild &&
         accountHomeRoots.some(
           (acctRoot) => isPathInside(acctRoot, candidate) || isPathInside(candidate, acctRoot),
         )
@@ -271,19 +295,36 @@ export function buildSeatbeltDenyProfile(
       const escaped = escapeSbplString(root);
       if (escaped !== null) writeClauses.push(`  (subpath "${escaped}")`);
     }
+    for (const pattern of policy.writableRegexes ?? []) {
+      const escaped = escapeSbplRegex(pattern);
+      if (escaped !== null) writeClauses.push(`  (regex #"${escaped}")`);
+    }
     lines.push("(allow file-write*", ...writeClauses, ")");
 
+    const denyWriteClauses: Array<string> = [];
+    const expandedDenyWrite = new Set<string>();
+    for (const target of policy.denyWritePaths ?? []) {
+      const trimmed = target.trim();
+      if (trimmed.length === 0) continue;
+      expandedDenyWrite.add(NodePath.resolve(trimmed));
+      expandedDenyWrite.add(canonicalRealpath(trimmed));
+    }
+    for (const target of expandedDenyWrite) {
+      const escaped = escapeSbplString(target);
+      if (escaped !== null) denyWriteClauses.push(`  (subpath "${escaped}")`);
+    }
+    if (denyWriteClauses.length > 0) {
+      lines.push("(deny file-write*", ...denyWriteClauses, ")");
+    }
+
     if (policy.networkAccess !== true) {
-      // Allow localhost (Persi MCP), DNS, unix sockets, and TLS 443 (provider API);
-      // deny plain HTTP, SSH/22, and arbitrary non-443 outbound ports.
+      // Deny all external outbound traffic (including direct *:443 and DNS *:53).
+      // Only unix sockets and localhost (Persi MCP + scoped Codex API proxy) are allowed.
       lines.push(
         "(deny network-outbound)",
         "(allow network-outbound",
         "  (remote unix-socket)",
         '  (remote ip "localhost:*")',
-        '  (remote tcp "*:443")',
-        '  (remote udp "*:53")',
-        '  (remote tcp "*:53")',
         ")",
       );
     }

@@ -429,8 +429,9 @@ export const guardStaticTokenCallers = <H>(
             const { cursor: _cursor, ...withoutCursor } = params;
             const collected: Array<unknown> = [];
             const seenProjectIds = new Set<string>();
-            let cursor: string | undefined;
+            let cursor: string | number | undefined;
             let lastResult: Record<string, unknown> | undefined;
+            const seenCursors = new Set<string | number>();
             for (let page = 0; page < MAX_PROJECT_LIST_PAGES; page += 1) {
               const pageParams = {
                 ...withoutCursor,
@@ -453,10 +454,17 @@ export const guardStaticTokenCallers = <H>(
                   collected.push(project);
                 }
               }
-              const nextCursor = textOf(pageResult.nextCursor);
-              if (nextCursor === undefined || seenProjectIds.size >= allowed.size) {
+              const rawNext = pageResult.nextCursor;
+              const nextCursor =
+                typeof rawNext === "number" && Number.isFinite(rawNext) ? rawNext : textOf(rawNext);
+              if (
+                nextCursor === undefined ||
+                seenCursors.has(nextCursor) ||
+                seenProjectIds.size >= allowed.size
+              ) {
                 break;
               }
+              seenCursors.add(nextCursor);
               cursor = nextCursor;
             }
             const base = lastResult ?? {};
