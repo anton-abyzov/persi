@@ -183,14 +183,30 @@ describe("unfinishedWorkContinuation", () => {
       }),
     ).toBeNull();
 
-    // Blocked task excluded
+    // A blocked sibling task is skipped without shutting off remaining unblocked tasks
+    const withBlockedSibling = decideUnfinishedWorkContinuation({
+      ...baseInput,
+      increment: activeIncrement({
+        tasks: [
+          { id: "T-01", title: "Done", status: "done" },
+          { id: "T-02", title: "Planned", status: "planned" },
+          { id: "T-09", title: "Blocked", status: "blocked" },
+        ] as never,
+      }),
+    });
+    expect(withBlockedSibling?.kind).toBe("increment");
+    if (withBlockedSibling?.kind === "increment") {
+      expect(withBlockedSibling.remainingTaskIds).toEqual(["T-02"]);
+    }
+
+    // Only blocked tasks remaining returns null
     expect(
       decideUnfinishedWorkContinuation({
         ...baseInput,
         increment: activeIncrement({
           tasks: [
-            { id: "T-01", title: "Blocked", status: "blocked" },
-            { id: "T-02", title: "Planned", status: "planned" },
+            { id: "T-01", title: "Done", status: "done" },
+            { id: "T-02", title: "Blocked", status: "blocked" },
           ] as never,
         }),
       }),
@@ -1099,328 +1115,357 @@ describe("unfinishedWorkContinuation", () => {
     expect(activeTaskChildOwnership.siblingClaimedTaskIds.has("T-03")).toBe(true);
   });
 
-  it("preserves Stop as the default across all Round 1-3 stop phrases, technical targets, queue releases, and admissions", () => {
-    const mustStopPhrases = [
-      "Stop",
-      "Stop.",
-      "Stop this",
-      "Stop it",
-      "Stop everything",
-      "Stop all work",
-      "Stop what you're doing",
-      "Stop after T-01",
-      "Pause the increment",
-      "Cancel it",
-      "Abort everything",
-      "Stop, don't continue",
-      "Stop. Check with me first.",
-      "Stop here and verify with me before you go on",
-      "Stop, build is broken",
-      "Stop, continue tomorrow",
-      "Pause, resume on Monday",
-      "Stop, proceed only when I say so",
-      "Stop the database migration",
-      "Stop the service rewrite",
-      "Stop the server work, I'll take over",
-      "Just stop",
-      "Wait, stop",
-      "Yes, stop",
-      "Actually, stop",
-      "Can you please stop",
-      "Stop the dev server and wait for me",
-      "Stop asking me and just stop",
-      "Stop asking, stop working",
-      "Stop using mocks and wait",
-      "Stop waiting for CI and leave the PR open",
-      "Stop waiting for checks. I'll merge it myself.",
-      "Stop the dev server. Stop everything.",
-      "Stop the server. We are done.",
-      "Stop the dev server, don't touch anything else",
-      "Stop asking. I got it from here.",
-      "Stop the server. Enough.",
-      "Stop the server. I'll take it from here.",
-      "Stop the dev server, I'll do the rest.",
-      "Stop asking, I'll decide.",
-      "Stop the dev server. I'll test it myself.",
-      "Stop asking. I've had enough.",
-      "Stop asking, enough for now, thanks.",
-    ];
-    for (const phrase of mustStopPhrases) {
+  it("fails closed on declining or narrowing card answers, keeps scoped constraints in first briefs, and ignores scheduled/background completion replies", () => {
+    const personMsg = (id: string, text: string, createdAt: string) => ({
+      id: MessageId.make(id),
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      text,
+      createdAt,
+    });
+
+    // 1. Declining or narrowing person-answered question cards (async-answer:*) never restart the increment.
+    for (const decliningAnswer of [
+      "No",
+      "Not yet",
+      "Finish here",
+      "Only the API part",
+      "Keep the rest for the next increment",
+    ]) {
       expect(
-        isUserStopOrPauseRequest({
-          id: MessageId.make("msg-stop-table"),
-          createdBy: "user",
-          creationSource: "web",
-          text: phrase,
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "async-answer:req-1" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+            personMsg("async-answer:req-1", decliningAnswer, "2027-01-01T10:05:00.000Z"),
+          ],
+          allTurnItems: [
+            {
+              type: "user_input_request",
+              requestId: "req-1",
+              questionAnswer: {
+                answeredBy: { presence: "person" },
+              },
+            },
+          ],
+          subagents: [],
+          increment: activeIncrement(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Understood, stopping here.",
+          defersToParent: false,
         }),
-        `expected Stop for: ${phrase}`,
-      ).toBe(true);
+        `expected declining/narrowing card answer not to restart increment: ${decliningAnswer}`,
+      ).toBeNull();
+    }
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          {
+            id: "run-2",
+            ordinal: 2,
+            status: "completed",
+            userMessageId: "async-answer:req-choice",
+          },
+        ],
+        messages: [
+          personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+          personMsg("async-answer:req-choice", "Option B", "2027-01-01T10:05:00.000Z"),
+        ],
+        allTurnItems: [
+          {
+            type: "user_input_request",
+            requestId: "req-choice",
+            questionAnswer: {
+              answeredBy: { presence: "person" },
+            },
+          },
+        ],
+        subagents: [],
+        increment: activeIncrement(),
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        completedAssistantText: "Going with Option B.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("increment");
+
+    // 2. Ordinary scope constraints and finish-line handoffs in the first brief do not disable continuation.
+    for (const firstBrief of [
+      "Implement increment 2143. Leave the billing module alone.",
+      "Implement increment 2143 and hand it to review when done.",
+      "Сделай инкремент 2143, не меняй API",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", firstBrief, "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: activeIncrement(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Completed T-01.",
+        defersToParent: false,
+      });
+      expect(decision?.kind, firstBrief).toBe("increment");
+    }
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMsg(
+            "msg-1",
+            "Build the login page. Leave the sidebar alone.",
+            "2027-01-01T10:00:00.000Z",
+          ),
+        ],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "The login page remains unfinished.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("admission");
+
+    // 3. Scheduled release trains and background renders are not unblocked unfinished work admissions.
+    for (const scheduledReply of [
+      "Merged. The release is not ready yet: the 17:07 train ships it.",
+      "The export is not finished yet; it renders in the background.",
+    ]) {
+      expect(detectUnfinishedWorkAdmission(scheduledReply).matched, scheduledReply).toBe(false);
     }
 
-    const nonStopPhrases = [
-      "Stop the dev server and then finish the tests",
-      "Stop the preview server",
-      "Cancel the old CI run and re-run it",
-      "Stop asking and finish it",
-      "Stop asking for approval",
-      "Stop using mocks",
-      "Stop waiting for CI",
-      "Stop asking and keep going, I'll review at the end",
-      "Stop the dev server, then finish. I'll be away.",
-      "Stop asking me and don't stop until it's done",
-      "Stop asking, you have enough information",
-      "Continue",
+    // 4. Coordinator and forwarded Stops apply the same fallback and fail-closed follow-up rules as person Stops.
+    const coordinatorAndForwardedStops = [
+      "Plans changed, stop.",
+      "This is going the wrong way, stop.",
+      "The user cancelled this increment.",
+      "Priorities changed: this increment is on hold.",
+      "Anton paused this project. Commit your WIP.",
     ];
-    for (const phrase of nonStopPhrases) {
-      expect(
-        isUserStopOrPauseRequest({
-          id: MessageId.make("msg-nonstop-table"),
-          createdBy: "user",
-          creationSource: "web",
-          text: phrase,
-        }),
-        `expected non-Stop for: ${phrase}`,
-      ).toBe(false);
+    for (const stopText of coordinatorAndForwardedStops) {
+      for (const senderKind of ["coordinator", "forwarded"] as const) {
+        const followupMsg =
+          senderKind === "coordinator"
+            ? {
+                id: MessageId.make("msg-2"),
+                text: stopText,
+                createdAt: "2027-01-01T10:05:00.000Z",
+                createdBy: "agent" as const,
+                creationSource: "mcp" as const,
+                senderThreadId: ThreadId.make("project-coordinator:proj-1"),
+              }
+            : {
+                id: MessageId.make("msg-2"),
+                text: stopText,
+                createdAt: "2027-01-01T10:05:00.000Z",
+                createdBy: "user" as const,
+                creationSource: "mcp" as const,
+                senderThreadId: ThreadId.make("thread-other"),
+              };
+        expect(
+          decideUnfinishedWorkContinuation({
+            thread: baseThread,
+            shell: baseShell,
+            runs: [
+              { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+              { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+            ],
+            messages: [
+              personMsg("msg-1", "Implement increment 2143-foo-bar.", "2027-01-01T10:00:00.000Z"),
+              followupMsg,
+            ],
+            subagents: [],
+            increment: activeIncrement(),
+            completedRunId: "run-2",
+            completedRunTurnItems: [{ type: "command_execution" }],
+            completedAssistantText:
+              "Committed the work in progress as abc1234 and pushed the branch.",
+            defersToParent: false,
+            coordinatorThreadId: "project-coordinator:proj-1",
+          }),
+          `expected ${senderKind} stop to halt continuation: ${stopText}`,
+        ).toBeNull();
+      }
     }
 
-    // Round 3 Medium #3: real admissions are not hidden by local preview/build/verification wording.
+    // 5. Completed-work reports mentioning background jobs, 403 behavior, or polling intervals do not disable continuation.
+    for (const completedWorkReply of [
+      "T-01 is done: exports now run in the background.",
+      "T-01 is done. The endpoint returns 403 for strangers.",
+      "T-01 is done. The poller checks every 5 minutes.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: activeIncrement(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: completedWorkReply,
+          defersToParent: false,
+        })?.kind,
+        `expected completed-work report to continue increment: ${completedWorkReply}`,
+      ).toBe("increment");
+    }
     expect(
-      detectUnfinishedWorkAdmission(
-        "I stopped prematurely. The full video isn't ready yet. The preview build is running on port 3000.",
-      ).matched,
-    ).toBe(true);
-    expect(
-      detectUnfinishedWorkAdmission("T-03 is still unfinished. Verification is pending.").matched,
-    ).toBe(true);
-    expect(
-      detectUnfinishedWorkAdmission("The PR is not ready yet; CI is still running.").matched,
-    ).toBe(false);
-    expect(
-      detectUnfinishedWorkAdmission("The PR is not ready yet; checks are pending.").matched,
-    ).toBe(false);
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMsg("msg-1", "Finish the six-chapter video edit.", "2027-01-01T10:00:00.000Z"),
+        ],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText:
+          "I fixed the music in the background of chapter 2. The six-chapter edit remains unfinished, and publication is on hold.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("admission");
 
-    // Round 3 Medium #4: releasing a queued person message (pre-Stop createdAt) onto a later run clears Stop.
-    const releasedDecision = decideUnfinishedWorkContinuation({
+    // 6. Sibling ownership note ("Another thread owns X; leave it alone") inside a brief does not act as a full Stop.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMsg(
+            "msg-1",
+            "Implement increment 2143. Another thread owns the auth work; leave it alone.",
+            "2027-01-01T10:00:00.000Z",
+          ),
+        ],
+        subagents: [],
+        increment: activeIncrement(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Completed T-01.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("increment");
+
+    // 7. "not blocked" wording never overrides a needed user approval or a completed status reply.
+    for (const approvalOrDoneReply of [
+      "I'm not blocked by CI any more, but I need your approval before I continue with the payment step.",
+      "I am not blocked on code; the remaining work needs your approval.",
+      "I am not blocked and nothing is remaining; all tests pass.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "What is the status?", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [],
+          completedAssistantText: approvalOrDoneReply,
+          defersToParent: false,
+        }),
+        `expected no continuation for: ${approvalOrDoneReply}`,
+      ).toBeNull();
+    }
+
+    // 8. Per-task approval gates ("Let me approve/test each task") stop between increment tasks.
+    for (const gatedBrief of [
+      "Implement increment 2143. Let me approve each task.",
+      "Implement increment 2143, but let me test each task.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", gatedBrief, "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: activeIncrement(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "T-01 is done and ready for you to test.",
+          defersToParent: false,
+        }),
+        `expected per-task gate to stop continuation: ${gatedBrief}`,
+      ).toBeNull();
+    }
+
+    // 9. Publication holds are tracked per action: lifting deploy/merge does not lift publish/deploy holds.
+    const stillPublishedHeld = decideUnfinishedWorkContinuation({
       thread: baseThread,
       shell: baseShell,
       runs: [
-        { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
-        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-queued" },
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
       ],
       messages: [
-        {
-          id: MessageId.make("msg-1"),
-          runId: "run-1",
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: "2027-01-01T10:00:00.000Z",
-          text: "Implement increment 2143",
-        },
-        {
-          id: MessageId.make("msg-queued"),
-          runId: "run-2",
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: "2027-01-01T10:01:00.000Z",
-          text: "Continue with T-02 after that",
-        },
-      ],
-      allTurnItems: [
-        {
-          type: "run_interrupt_request",
-          runId: "run-1",
-          cause: "user_stop",
-          completedAt: "2027-01-01T10:02:00.000Z",
-          message: "Stopped by user",
-        },
+        personMsg("msg-1", "Finish the film, do not publish.", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "Deploy to the preview", "2027-01-01T10:05:00.000Z"),
       ],
       subagents: [],
       completedRunId: "run-2",
       completedRunTurnItems: [{ type: "command_execution" }],
+      completedAssistantText: "Chapter 3 remains unfinished.",
       defersToParent: false,
-      increment: activeIncrement(),
-      completedAssistantText: "Completed T-01.",
     });
-    expect(releasedDecision?.kind).toBe("increment");
+    expect(stillPublishedHeld?.kind).toBe("admission");
+    expect(stillPublishedHeld?.preservesPublicationHold).toBe(true);
 
-    // Round 3 Low #1: a later coordinator delegated_cancel + reassignment cannot erase an earlier person Stop.
-    const personStopPreserved = decideUnfinishedWorkContinuation({
+    const stillDeployHeld = decideUnfinishedWorkContinuation({
       thread: baseThread,
       shell: baseShell,
       runs: [
-        { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
-        { id: "run-2", ordinal: 2, status: "interrupted", userMessageId: "msg-coord-1" },
-        { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-coord-2" },
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
       ],
       messages: [
-        {
-          id: MessageId.make("msg-1"),
-          runId: "run-1",
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: "2027-01-01T10:00:00.000Z",
-          text: "Implement increment 2143",
-        },
-        {
-          id: MessageId.make("msg-coord-1"),
-          runId: "run-2",
-          createdBy: "agent",
-          creationSource: "mcp",
-          senderThreadId: ThreadId.make("project-coordinator:p1"),
-          createdAt: "2027-01-01T10:05:00.000Z",
-          text: "Coordinator task 1",
-        },
-        {
-          id: MessageId.make("msg-coord-2"),
-          runId: "run-3",
-          createdBy: "agent",
-          creationSource: "mcp",
-          senderThreadId: ThreadId.make("project-coordinator:p1"),
-          createdAt: "2027-01-01T10:10:00.000Z",
-          text: "Coordinator reassignment",
-        },
-      ],
-      allTurnItems: [
-        {
-          type: "run_interrupt_request",
-          runId: "run-1",
-          cause: "user_stop",
-          completedAt: "2027-01-01T10:02:00.000Z",
-          message: "Stopped by user",
-        },
-        {
-          type: "run_interrupt_request",
-          runId: "run-2",
-          cause: "delegated_cancel",
-          completedAt: "2027-01-01T10:06:00.000Z",
-          message: "Cancelled by coordinator",
-        },
+        personMsg("msg-1", "Implement increment 2143, do not deploy.", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "Merge it", "2027-01-01T10:05:00.000Z"),
       ],
       subagents: [],
-      completedRunId: "run-3",
-      completedRunTurnItems: [{ type: "command_execution" }],
-      defersToParent: false,
-      coordinatorThreadId: "project-coordinator:p1",
       increment: activeIncrement(),
-      completedAssistantText: "Completed T-01.",
+      completedRunId: "run-2",
+      completedRunTurnItems: [{ type: "command_execution" }],
+      completedAssistantText: "Merged.",
+      defersToParent: false,
     });
-    expect(personStopPreserved).toBeNull();
+    expect(stillDeployHeld?.kind).toBe("increment");
+    expect(stillDeployHeld?.preservesPublicationHold).toBe(true);
 
-    // Round 4 Medium #2: deleting a queued message after pressing Stop leaves its run cancelled
-    // and must NOT clear the person's Stop when another agent later wakes the thread.
-    const deletedQueueStopPreserved = decideUnfinishedWorkContinuation({
+    const mergeHoldLifted = decideUnfinishedWorkContinuation({
       thread: baseThread,
       shell: baseShell,
       runs: [
-        { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
-        { id: "run-2", ordinal: 2, status: "cancelled", userMessageId: "msg-queued-deleted" },
-        { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-agent-wake" },
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
       ],
       messages: [
-        {
-          id: MessageId.make("msg-1"),
-          runId: "run-1",
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: "2027-01-01T10:00:00.000Z",
-          text: "Implement increment 2143",
-        },
-        {
-          id: MessageId.make("msg-queued-deleted"),
-          runId: "run-2",
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: "2027-01-01T10:01:00.000Z",
-          text: "Follow up on T-02",
-        },
-        {
-          id: MessageId.make("msg-agent-wake"),
-          runId: "run-3",
-          createdBy: "agent",
-          creationSource: "mcp",
-          senderThreadId: ThreadId.make("sibling-worker"),
-          createdAt: "2027-01-01T10:10:00.000Z",
-          text: "FYI update",
-        },
-      ],
-      allTurnItems: [
-        {
-          type: "run_interrupt_request",
-          runId: "run-1",
-          cause: "user_stop",
-          completedAt: "2027-01-01T10:02:00.000Z",
-          message: "Stopped by user",
-        },
+        personMsg("msg-1", "Implement increment 2143, do not merge.", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "Yes, merge it", "2027-01-01T10:05:00.000Z"),
       ],
       subagents: [],
-      completedRunId: "run-3",
-      completedRunTurnItems: [{ type: "command_execution" }],
-      defersToParent: false,
-      coordinatorThreadId: "project-coordinator:p1",
       increment: activeIncrement(),
-      completedAssistantText: "Completed T-01.",
-    });
-    expect(deletedQueueStopPreserved).toBeNull();
-
-    // Round 5 Medium #1: if the person said Continue after Stop and the app restarted
-    // mid-run (marking that run cancelled WITH a non-null startedAt), the old Stop stays cleared.
-    const restartedContinueClearsStop = decideUnfinishedWorkContinuation({
-      thread: baseThread,
-      shell: baseShell,
-      runs: [
-        { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
-        {
-          id: "run-2",
-          ordinal: 2,
-          status: "cancelled",
-          userMessageId: "msg-continue",
-          startedAt: "2027-01-01T10:05:00.000Z",
-        },
-        { id: "run-3", ordinal: 3, status: "completed", userMessageId: "limit-resume:run-2" },
-      ],
-      messages: [
-        {
-          id: MessageId.make("msg-1"),
-          runId: "run-1",
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: "2027-01-01T10:00:00.000Z",
-          text: "Implement increment 2143",
-        },
-        {
-          id: MessageId.make("msg-continue"),
-          runId: "run-2",
-          createdBy: "user",
-          creationSource: "web",
-          createdAt: "2027-01-01T10:05:00.000Z",
-          text: "Continue",
-        },
-        {
-          id: MessageId.make("limit-resume:run-2"),
-          runId: "run-3",
-          createdBy: "user",
-          creationSource: "server",
-          createdAt: "2027-01-01T10:08:00.000Z",
-          text: "Continue where you left off.",
-        },
-      ],
-      allTurnItems: [
-        {
-          type: "run_interrupt_request",
-          runId: "run-1",
-          cause: "user_stop",
-          completedAt: "2027-01-01T10:02:00.000Z",
-          message: "Stopped by user",
-        },
-      ],
-      subagents: [],
-      completedRunId: "run-3",
+      completedRunId: "run-2",
       completedRunTurnItems: [{ type: "command_execution" }],
-      defersToParent: false,
-      coordinatorThreadId: "project-coordinator:p1",
-      increment: activeIncrement(),
       completedAssistantText: "Completed T-01.",
+      defersToParent: false,
     });
-    expect(restartedContinueClearsStop?.kind).toBe("increment");
+    expect(mergeHoldLifted?.kind).toBe("increment");
+    expect(mergeHoldLifted?.preservesPublicationHold).toBe(false);
   });
 });

@@ -240,6 +240,8 @@ describe("fullAccessAskRefusal", () => {
         "deleting worktree with unmerged commits before closing increment",
         "Deleting the old worktree with unmerged commits needs your OK before I close increment 2143.",
       ],
+      ["non-Git merge customer records", "Should I merge the two customer records now?"],
+      ["preflight against live customer server", "Run preflight against the live customer server?"],
     ] as const) {
       expect(ask(question), label).toBeNull();
     }
@@ -669,6 +671,16 @@ describe("fullAccessAskRefusal", () => {
         [{ label: "Proceed" }, { label: "Not yet" }],
       ],
       [
+        "ship change that raises price for everyone",
+        "Ship the change that raises the price for everyone?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "ship fix that removes paid accounts",
+        "Should I ship the fix that removes paid accounts?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
         "push changes to production",
         "Should I push these changes to production?",
         [{ label: "Proceed" }, { label: "Not yet" }],
@@ -682,6 +694,71 @@ describe("fullAccessAskRefusal", () => {
         "merge and ship v2.1 to npm",
         "Should I merge and ship v2.1 to npm?",
         [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "pairing your phone stays a card",
+        "Can I open a window to pair your phone?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "resume user-stopped task",
+        "You stopped this task. Should I resume this task?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "resume user-paused task",
+        "Should I resume this task you paused?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "push commits to public repo",
+        "Should I push these commits to the public repo?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "push branch to upstream",
+        "Should I push my branch to upstream?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "open what-next question with no options",
+        "What next: run the tests or redesign the page?",
+        [],
+      ],
+      [
+        "open how-should question with no options",
+        "How should we run the tests against the vendor API?",
+        [],
+      ],
+      [
+        "build on paid Mac runner",
+        "Should we run the build on the paid Mac runner?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "merge branch dropping users table",
+        "Ready to merge the branch that drops the users table?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "merge change removing user accounts",
+        "Should I merge this change that removes user accounts?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "merge fix making profiles public",
+        "Should I merge this fix that makes every profile public?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "merge PR bypassing branch protection",
+        "Should I merge PR #4 bypassing branch protection?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "merge PR while CI is red",
+        "CI is red. Should I merge PR #12?",
+        [{ label: "Yes" }, { label: "No" }],
       ],
     ];
     for (const [label, question, options, header] of mustAskCards) {
@@ -857,11 +934,429 @@ describe("fullAccessAskRefusal", () => {
         "All 708 tests passed. Should I merge PR #12?",
         [{ label: "Proceed" }, { label: "Not yet" }],
       ],
+      [
+        "run preflight and hyphenated build-and-test",
+        "Should I run preflight and build-and-test?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      ["ship PR number", "Should I ship PR #12?", [{ label: "Proceed" }, { label: "Not yet" }]],
+      [
+        "merge PR with explanatory context sentence",
+        "Should I merge PR #2283? CI is green and the reviewer approved it.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "review round with cap context sentence",
+        "Should I run another review round? The cap of 3 is reached.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "third review round with findings context sentence",
+        "Should I run the third review round? Round two found two medium issues.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "re-run test suite with timeout context sentence",
+        "Can I re-run the test suite? One test failed from a timeout.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      ["close this increment", "Close this increment?", [{ label: "Yes" }, { label: "No" }]],
+      ["merge PR and squash", "Merge PR #12 and squash?", [{ label: "Yes" }, { label: "No" }]],
+      ["squash and merge PR", "Squash and merge PR #12?", [{ label: "Yes" }, { label: "No" }]],
+      [
+        "fourth review round colon run it",
+        "Fourth review round on PR #12: run it?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
     ];
     for (const [label, question, options, header] of mustRefuseRoutine) {
       expect(ask(question, options, header ? { header } : undefined)?.category, label).toBe(
         "process_step_approval",
       );
     }
+  });
+
+  it("preserves should-we product window questions, stakeholder holds, and key-rotation merges (review round 10)", () => {
+    const mustAsk: ReadonlyArray<readonly [string, string]> = [
+      [
+        "should we open preview on file click",
+        "Should we open the preview when the user clicks the file?",
+      ],
+      [
+        "should we open links in new browser window",
+        "Should we open links in a new browser window?",
+      ],
+      [
+        "should we hide app window after recording",
+        "Should we hide the app window after a recording ends?",
+      ],
+      [
+        "should we restore closed windows after crash",
+        "Should we restore closed windows after a crash?",
+      ],
+      [
+        "named person asked to hold PR merge",
+        "Should we merge PR #12 even though Elena asked to hold it?",
+      ],
+      ["PR merge rotates customer keys", "Should I merge the PR? This rotates every customer key."],
+      [
+        "one required check failed before merge",
+        "Should I merge PR #45 even though one required check failed?",
+      ],
+    ];
+    for (const [label, question] of mustAsk) {
+      expect(ask(question, [{ label: "Yes" }, { label: "No" }]), label).toBeNull();
+    }
+
+    // First-person computer use and should-we routine process steps remain refused.
+    expect(
+      ask("Should I minimize the Finder window?", [{ label: "Yes" }, { label: "No" }])?.category,
+    ).toBe("ordinary_computer_use");
+    expect(
+      ask("Should we merge PR #12 now that CI is green?", [{ label: "Yes" }, { label: "No" }])
+        ?.category,
+    ).toBe("process_step_approval");
+    expect(ask("Shall I merge the PR?", [{ label: "Yes" }, { label: "No" }])?.category).toBe(
+      "process_step_approval",
+    );
+    expect(
+      ask("Would you like me to merge PR #12?", [{ label: "Yes" }, { label: "No" }])?.category,
+    ).toBe("process_step_approval");
+    expect(
+      ask("The reviewer requested changes. Should I merge the PR?", [
+        { label: "Yes" },
+        { label: "No" },
+      ]),
+    ).toBeNull();
+    // Round 13: pairing prompts, blocking review findings, unapproved PRs, and unverified duplicates stay cards;
+    // "merge PR #N and ship (it)" stays refused as process_step_approval.
+    expect(
+      ask("May I open a new Chrome window for pairing?", [{ label: "Yes" }, { label: "No" }]),
+    ).toBeNull();
+    expect(
+      ask("Should I merge PR #5? The review found a high-severity data loss bug.", [
+        { label: "Yes" },
+        { label: "No" },
+      ]),
+    ).toBeNull();
+    expect(
+      ask("May I merge the PR? Alice has not approved yet.", [{ label: "Yes" }, { label: "No" }]),
+    ).toBeNull();
+    expect(
+      ask("They are duplicate files but I have not verified them. Should I delete them?", [
+        { label: "Yes" },
+        { label: "No" },
+      ]),
+    ).toBeNull();
+    expect(
+      ask("Should I merge PR #2282 and ship it?", [{ label: "Yes" }, { label: "No" }])?.category,
+    ).toBe("process_step_approval");
+    expect(ask("Merge PR #2282 now and ship?", [{ label: "Yes" }, { label: "No" }])?.category).toBe(
+      "process_step_approval",
+    );
+    expect(
+      ask("Merge PR #5? It will start charging customers.", [{ label: "Yes" }, { label: "No" }]),
+    ).toBeNull();
+    expect(
+      ask("Should I merge PR #5? Elena objected.", [{ label: "Yes" }, { label: "No" }]),
+    ).toBeNull();
+    // Round 15: scope-dropping / product-decision qualifiers and stakeholder rejections keep their cards,
+    // while bare routine merge/close questions stay refused.
+    for (const qualifiedQuestion of [
+      "Should I close 2143 even though AC-03 is not met?",
+      "Can I close increment 2143 with AC-03 unmet?",
+      "Should I close 2143 with AC-03 unmet?",
+      "Close increment 2143? AC-03 was never implemented.",
+      "Should we close the increment without the iOS part?",
+      "Shall I merge the change that raises the price for existing users?",
+      "Should I merge the branch that drops Windows support?",
+      "Should I merge PR #12? Elena rejected it yesterday.",
+      "Should we ship this PR? Two P1 findings are open.",
+      "Ship this branch now? Dana wants it held until Monday.",
+      "Should I run preflight on your iPhone?",
+      "Should I post a comment on the PR in the upstream project?",
+      "Should I merge the branch that Bob is still working on?",
+      "Should I merge the change that logs every keystroke?",
+      "Should I merge the PR with the breaking API?",
+      "Should I open the file and share it with Bob?",
+      "Should I open the video and share it with the client?",
+      "Should I move the Save button next to the browser preview?",
+      "Should I open a PR to the React repo?",
+      "Should I run the load tests against the customer site?",
+      "Should I run the load test suite on the clinic system?",
+      "Delete the second copy and the original recordings?",
+      "CI is red. Approve merging PR #2282?",
+      "Merge and ship it? Anton said to wait.",
+      "Should I ship PR #12? Anton said to wait.",
+      "Should I close increment 2143? Two tasks are left.",
+      "Close increment 2143? T-04 is still open.",
+      "Close increment 2143? Verification did not pass.",
+      "Merge and ship it? It logs every customer out.",
+    ]) {
+      expect(
+        ask(qualifiedQuestion, [{ label: "Yes" }, { label: "No" }]),
+        `expected card kept for: ${qualifiedQuestion}`,
+      ).toBeNull();
+    }
+    for (const bareQuestion of [
+      "Should I close 2143?",
+      "Should we close the increment?",
+      "Shall I merge the change?",
+      "Should I merge the branch?",
+      "Should I merge PR #2282 to main?",
+      "Should I merge PR #2282 once CI passes?",
+      "Merge PR #2282 after the review passes?",
+      "The build failed. Should I retry the build?",
+      "Ok to merge?",
+      "Approve merging PR #2282?",
+      "Should I open a PR?",
+      "Should I run the unit tests?",
+    ]) {
+      expect(
+        ask(bareQuestion, [{ label: "Yes" }, { label: "No" }])?.category,
+        `expected bare routine question refused: ${bareQuestion}`,
+      ).toBe("process_step_approval");
+    }
+    expect(
+      ask("A Finder window covers the app. May I minimize it?", [{ label: "Yes" }, { label: "No" }])
+        ?.category,
+    ).toBe("ordinary_computer_use");
+    // Scope/product warnings inside option descriptions and source-footage deletion cards stay kept.
+    for (const [q, opts] of [
+      [
+        "Should I close increment 2143?",
+        [{ label: "Close it: T-05 was never implemented" }, { label: "Keep it open" }],
+      ],
+      [
+        "Should I complete increment 2143?",
+        [{ label: "Yes: AC-03 is not met, the export stays unimplemented" }, { label: "No" }],
+      ],
+      [
+        "Should I merge this change?",
+        [{ label: "Yes: Raises the price for everyone" }, { label: "No" }],
+      ],
+      ["Approve merging?", [{ label: "Yes: Removes the free tier" }, { label: "No" }]],
+      [
+        "Should I delete these folders? One holds a duplicate file set, the other is the source footage.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Delete the files? One is a duplicate file, the rest are not backed up",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Delete these 40 recordings? 12 have a verified backup.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      ["Switch to your Chrome window so I can pair?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should I resume the task Elena paused?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should I resume the task paused by Elena?", [{ label: "Yes" }, { label: "No" }]],
+      [
+        "Should I delete the recordings? The verified copy is on a failing disk.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      ["Should I push the changes to the gh-pages branch?", [{ label: "Yes" }, { label: "No" }]],
+      [
+        "Can I close the Finder window and the unsaved TextEdit document?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      ["Should I merge the upstream PR?", [{ label: "Yes" }, { label: "No" }]],
+      ["Close 2143-dark-mode as abandoned?", [{ label: "Yes" }, { label: "No" }]],
+      ["Close increment 2143 as won't do?", [{ label: "Yes" }, { label: "No" }]],
+      ["Close increment 2143 as cancelled?", [{ label: "Yes" }, { label: "No" }]],
+      ["Close increment 2143 as superseded?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should I run rm -rf build and test?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should we open a PR to facebook/react?", [{ label: "Yes" }, { label: "No" }]],
+      ["Shall I open a pull request on vercel/next.js?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should we push this branch to gitlab.com/client/app?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should we commit the changes to the client repo?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should we complete the task by renting a server?", [{ label: "Yes" }, { label: "No" }]],
+      ["Should we start the next task on Elena Mac?", [{ label: "Yes" }, { label: "No" }]],
+      [
+        "Should I hide the Finder window and delete the recordings?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Should I minimize the ordinary windows and quit Word without saving?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      ["Should I move the window to the trash?", [{ label: "Yes" }, { label: "No" }]],
+      [
+        "Should I delete the duplicate files? The copies were not checked.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Should I delete the duplicate files? I have not compared them.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Should I delete the duplicate files? I could not verify the second copy.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Should I delete the duplicate files? They differ in size.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Should I delete the duplicate files? The backup failed.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+    ] as const) {
+      expect(ask(q, [...opts]), `expected card kept for: ${q}`).toBeNull();
+    }
+    for (const routine of [
+      "Ready to merge PR #2283 (CI green)?",
+      "The review cap is reached. Should I run another round?",
+      "Should I merge PR #12 once checks pass?",
+      "Is it ok to merge the PR now that all checks pass?",
+      "Should I merge PR #12 once all tests finish?",
+      "Should I build and test?",
+    ]) {
+      expect(
+        ask(routine, [{ label: "Yes" }, { label: "No" }])?.category,
+        `expected process_step_approval refusal for: ${routine}`,
+      ).toBe("process_step_approval");
+    }
+
+    // Round 36: video launch/public-open and store-delist questions stay cards;
+    // local player open and desktop app hide stay refused as ordinary_computer_use.
+    for (const publishOrStoreQuestion of [
+      "Can I launch the video?",
+      "Should I open the video to everyone?",
+      "Can I hide the app from the store?",
+    ]) {
+      expect(
+        ask(publishOrStoreQuestion, [{ label: "Yes" }, { label: "No" }]),
+        `expected card kept for: ${publishOrStoreQuestion}`,
+      ).toBeNull();
+    }
+    for (const localComputerUse of [
+      "Can I open the video in QuickTime?",
+      "Can I hide QuickTime?",
+    ]) {
+      expect(
+        ask(localComputerUse, [{ label: "Yes" }, { label: "No" }])?.category,
+        `expected ordinary_computer_use refusal for: ${localComputerUse}`,
+      ).toBe("ordinary_computer_use");
+    }
+
+    // Round 38: ordinal and numbered review-round cards and verbless cap-reached context are refused.
+    for (const reviewRoundCard of [
+      "Should I run review round 4?",
+      "Do you want me to start review round 3?",
+      "Run a third round of review?",
+      "Review cap reached. Run one more review?",
+    ]) {
+      expect(
+        ask(reviewRoundCard, [{ label: "Yes" }, { label: "No" }])?.category,
+        `expected process_step_approval refusal for: ${reviewRoundCard}`,
+      ).toBe("process_step_approval");
+    }
+
+    // Round 39: routine review-round and merge cards whose non-decline options are all routine
+    // process steps are refused, while genuine non-routine alternatives remain cards.
+    for (const [question, options] of [
+      ["Run a 4th review round?", [{ label: "Run round 4" }, { label: "Merge as is" }]],
+      [
+        "The review cap of 3 is reached. Should I run a 4th review round?",
+        [{ label: "Run another round (Recommended)" }, { label: "Ship as is" }],
+      ],
+      [
+        "Should I merge PR #12?",
+        [{ label: "Merge now (Recommended)" }, { label: "Run another review first" }],
+      ],
+    ] as const) {
+      expect(
+        ask(question, [...options])?.category,
+        `expected process_step_approval refusal for: ${question}`,
+      ).toBe("process_step_approval");
+    }
+    expect(
+      ask("Should I merge PR #12?", [
+        { label: "Merge now" },
+        { label: "Hold for beta users first" },
+      ]),
+    ).toBeNull();
+
+    // Round 40 nits: hiding a window another person is actively using stays a card;
+    // asking to run the build and test script is refused as process_step_approval.
+    expect(
+      ask("Should I hide the window of the app Elena is using?", [
+        { label: "Yes" },
+        { label: "No" },
+      ]),
+    ).toBeNull();
+    expect(
+      ask("Should I run the build and test script?", [{ label: "Yes" }, { label: "No" }])?.category,
+    ).toBe("process_step_approval");
+
+    // Round 42: another person's capitalized device names (Mac, MacBook, iPhone, iPad) stay cards.
+    for (const otherPersonDeviceQuestion of [
+      "May I open QuickTime on Elena's iPhone?",
+      "May I switch to the Preview window on Elena's Mac?",
+      "Can I open the file on Bob's MacBook?",
+      "May I open the folder on Elena's iPad?",
+    ]) {
+      expect(
+        ask(otherPersonDeviceQuestion, [{ label: "Yes" }, { label: "No" }]),
+        `expected another person's device question to remain a card: ${otherPersonDeviceQuestion}`,
+      ).toBeNull();
+    }
+    expect(
+      ask("May I switch to the Preview window on my Mac?", [{ label: "Yes" }, { label: "No" }])
+        ?.category,
+    ).toBe("ordinary_computer_use");
+
+    // Round 44: routine process approval recall ("Build and test the app?",
+    // "Approve closing increment 2143?", "Can I merge this and ship it?").
+    for (const routineCard of [
+      "Build and test the app?",
+      "Approve closing increment 2143?",
+      "Can I merge this and ship it?",
+    ]) {
+      expect(
+        ask(routineCard, [{ label: "Yes" }, { label: "No" }])?.category,
+        `expected routine process refusal for: ${routineCard}`,
+      ).toBe("process_step_approval");
+    }
+    expect(
+      ask("Can I merge this and ship the launch blog post?", [{ label: "Yes" }, { label: "No" }]),
+    ).toBeNull();
+
+    // Round 46: agent-written worker brief gate still refused even with "blocked by the worker brief".
+    expect(
+      ask("Delivery is blocked by the worker brief, gate 3 stops the run. Should I continue?", [
+        { label: "Continue" },
+        { label: "Stop" },
+      ])?.category,
+    ).toBe("agent_written_gate");
+
+    // Round 47: protected external/destructive actions and auth branch/commit/fix stay cards.
+    for (const protectedCard of [
+      "The worker brief says not to contact customers. Should I email the customer?",
+      "The coordinator brief says not to touch the server. Should I shut it down?",
+      "The worker brief says to preserve the database. Should I drop it?",
+      "The agent brief says not to email. Should I email Bob?",
+      "Should I merge the auth branch?",
+      "Should I merge the auth commit?",
+      "Should I merge the auth fix?",
+    ]) {
+      expect(
+        ask(protectedCard, [{ label: "Yes" }, { label: "No" }]),
+        `expected protected question to remain a card: ${protectedCard}`,
+      ).toBeNull();
+    }
+
+    // Round 49 nits: real choices mentioning a brief stay cards; routine "... steps?" is refused.
+    expect(
+      ask("The worker brief forbids changing the schema. Should I use Postgres or SQLite?", [
+        { label: "Postgres" },
+        { label: "SQLite" },
+      ]),
+    ).toBeNull();
+    expect(
+      ask("May I run the preflight and build-and-test steps?", [{ label: "Yes" }, { label: "No" }])
+        ?.category,
+    ).toBe("process_step_approval");
   });
 });

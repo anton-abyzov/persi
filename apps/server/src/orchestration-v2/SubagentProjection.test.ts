@@ -527,3 +527,100 @@ it("keeps the final report of a run that failed after its report", () => {
   assert.equal(result.turnItemId, TurnItemId.make("error"));
   assert.isNull(result.messageId);
 });
+
+it("preserves the previous completed run report when a continuation run fails or is cancelled without output", () => {
+  const { projection, run } = taskFixture();
+  const completedRun = { ...run, status: "completed" as const, ordinal: 1 };
+  const continuationFailedRun = {
+    ...run,
+    id: `${run.id}-cont` as typeof run.id,
+    ordinal: 2,
+    status: "failed" as const,
+    userMessageId: MessageId.make(`message:unfinished-continue:${run.id}`),
+  };
+  const previousReport = makeSubagentConversationArtifacts({
+    messageId: MessageId.make("prev-report"),
+    turnItemId: TurnItemId.make("prev-report"),
+    threadId: parentThreadId,
+    rootNodeId: NodeId.make("root"),
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    role: "assistant",
+    text: "Completed T-01 and verified unit tests.",
+    ordinal: 1,
+    now: childCreatedAt,
+  });
+  const errorArtifact = makeSubagentConversationArtifacts({
+    messageId: MessageId.make("cont-err"),
+    turnItemId: TurnItemId.make("cont-err"),
+    threadId: parentThreadId,
+    rootNodeId: NodeId.make("root"),
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    role: "assistant",
+    text: "",
+    ordinal: 2,
+    now: childCreatedAt,
+  });
+  if (errorArtifact.turnItem.type !== "assistant_message") {
+    throw new Error("Expected assistant item");
+  }
+  const failure = {
+    class: "unknown" as const,
+    message: "Provider start error.",
+    code: null,
+    retryable: false,
+  };
+  const failedResult = subagentResultForRun(
+    {
+      ...projection,
+      messages: [{ ...previousReport.message, runId: completedRun.id }],
+      turnItems: [
+        { ...previousReport.turnItem, runId: completedRun.id },
+        {
+          ...errorArtifact.turnItem,
+          type: "error",
+          runId: continuationFailedRun.id,
+          failure,
+        },
+      ],
+    },
+    continuationFailedRun,
+    { previousCompletedRun: completedRun },
+  );
+  assert.include(failedResult.text, "Provider start error.");
+  assert.include(failedResult.text, "Completed T-01 and verified unit tests.");
+
+  const continuationCancelledRun = {
+    ...continuationFailedRun,
+    status: "cancelled" as const,
+  };
+  const cancelledResult = subagentResultForRun(
+    {
+      ...projection,
+      messages: [{ ...previousReport.message, runId: completedRun.id }],
+      turnItems: [{ ...previousReport.turnItem, runId: completedRun.id }],
+    },
+    continuationCancelledRun,
+    { previousCompletedRun: completedRun },
+  );
+  assert.include(cancelledResult.text, "Child task ended with status cancelled.");
+  assert.include(cancelledResult.text, "Completed T-01 and verified unit tests.");
+
+  const continuationCompletedEmptyRun = {
+    ...continuationFailedRun,
+    status: "completed" as const,
+  };
+  const completedEmptyResult = subagentResultForRun(
+    {
+      ...projection,
+      messages: [{ ...previousReport.message, runId: completedRun.id }],
+      turnItems: [{ ...previousReport.turnItem, runId: completedRun.id }],
+    },
+    continuationCompletedEmptyRun,
+    { previousCompletedRun: completedRun },
+  );
+  assert.equal(completedEmptyResult.text, "Completed T-01 and verified unit tests.");
+});

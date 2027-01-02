@@ -1,5 +1,7 @@
 import {
+  isPersonAnswer,
   RuntimeRequestId,
+  type CardAnswerProvenance,
   type OrchestrationV2ConversationMessage,
   type UserInputQuestion,
 } from "@specweave-studio/contracts";
@@ -23,6 +25,106 @@ export function questionAnswerRequestId(messageId: string): RuntimeRequestId | n
   if (!messageId.startsWith(ANSWER_MESSAGE_PREFIX)) return null;
   const id = messageId.slice(ANSWER_MESSAGE_PREFIX.length);
   return id.length === 0 ? null : RuntimeRequestId.make(id);
+}
+
+/** Extracts plain answer text from a resolved `user_input_request.questionAnswer.answers` map. */
+export function extractCardAnswerText(
+  answers: Readonly<Record<string, unknown>> | undefined,
+): string {
+  if (answers === undefined) return "";
+  const parts: string[] = [];
+  for (const value of Object.values(answers)) {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) parts.push(trimmed);
+    } else if (Array.isArray(value)) {
+      const joined = value
+        .filter((entry): entry is string => typeof entry === "string")
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0)
+        .join(", ");
+      if (joined.length > 0) parts.push(joined);
+    } else if (value !== null && typeof value === "object" && "answers" in value) {
+      const nested = (value as { readonly answers?: unknown }).answers;
+      if (Array.isArray(nested)) {
+        const joined = nested
+          .filter((entry): entry is string => typeof entry === "string")
+          .map((entry) => entry.trim())
+          .filter((entry) => entry.length > 0)
+          .join(", ");
+        if (joined.length > 0) parts.push(joined);
+      }
+    }
+  }
+  return parts.join("\n");
+}
+
+export interface LiveCardAnswerTurnItemSlice {
+  readonly type: string;
+  readonly runId?: string | null | undefined;
+  readonly status?: string | undefined;
+  readonly startedAt?: unknown;
+  readonly completedAt?: unknown;
+  readonly updatedAt?: unknown;
+  readonly requestId?: string | null | undefined;
+  readonly answeredBy?: CardAnswerProvenance | undefined;
+  readonly questionAnswer?:
+    | {
+        readonly requestId?: string | null | undefined;
+        readonly answers?: Readonly<Record<string, unknown>> | undefined;
+        readonly answeredBy?: CardAnswerProvenance | undefined;
+        readonly answeredByThreadId?: string | undefined;
+        readonly answeredInChat?: boolean | undefined;
+      }
+    | undefined;
+}
+
+/**
+ * Synthesizes `async-answer:<requestId>` message entries for live person-answered
+ * (or person-dismissed) `user_input_request` turn items that have no corresponding
+ * `async-answer:` conversation message (e.g. Claude `AskUserQuestion`, Codex, ACP, Pi, OpenCode).
+ */
+export function withLiveCardAnswerMessages<TMessage extends { readonly id: string }>(
+  messages: ReadonlyArray<TMessage>,
+  turnItems?: ReadonlyArray<LiveCardAnswerTurnItemSlice>,
+): ReadonlyArray<TMessage> {
+  if (!turnItems || turnItems.length === 0) return messages;
+  const seenReqIds = new Set<string>();
+  for (const message of messages) {
+    const reqId = questionAnswerRequestId(String(message.id));
+    if (reqId !== null) seenReqIds.add(String(reqId));
+  }
+  const extra: TMessage[] = [];
+  for (const item of turnItems) {
+    if (item.type !== "user_input_request") continue;
+    const rawReqId = item.requestId ?? item.questionAnswer?.requestId;
+    if (rawReqId == null) continue;
+    const reqId = String(rawReqId);
+    if (seenReqIds.has(reqId)) continue;
+    let text = "";
+    if (item.questionAnswer !== undefined) {
+      if (item.questionAnswer.answeredByThreadId !== undefined) continue;
+      if (item.questionAnswer.answeredInChat === true) continue;
+      if (!isPersonAnswer(item.questionAnswer.answeredBy ?? item.answeredBy)) continue;
+      text = extractCardAnswerText(item.questionAnswer.answers);
+    } else if (item.status === "cancelled" && isPersonAnswer(item.answeredBy)) {
+      text = "Decline";
+    }
+    if (text.length === 0) continue;
+    seenReqIds.add(reqId);
+    extra.push({
+      id: `async-answer:${reqId}`,
+      createdBy: "user",
+      creationSource: "server",
+      scheduledTaskId: undefined,
+      senderThreadId: undefined,
+      peerMessage: undefined,
+      runId: item.runId ?? null,
+      createdAt: item.completedAt ?? item.updatedAt ?? item.startedAt,
+      text,
+    } as unknown as TMessage);
+  }
+  return extra.length === 0 ? messages : [...messages, ...extra];
 }
 
 /** One label per question: its header, numbered where two share one. */

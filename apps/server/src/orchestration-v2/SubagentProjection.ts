@@ -203,9 +203,43 @@ export function makeSubagentConversationArtifacts(input: {
 /** A child's result when its completed run said nothing. */
 export const SUBAGENT_NO_RESULT_TEXT = "Child task completed without an assistant result.";
 
+function assistantReportTextForRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
+  runId: OrchestrationV2Run["id"],
+): string | undefined {
+  const message =
+    projection.messages
+      .filter(
+        (candidate) =>
+          candidate.runId === runId &&
+          candidate.role === "assistant" &&
+          candidate.text.trim().length > 0,
+      )
+      .toSorted(
+        (left, right) =>
+          DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+      )[0] ?? null;
+  if (message !== null) return message.text;
+  const turnItem =
+    projection.turnItems
+      .filter(
+        (
+          candidate,
+        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
+          candidate.runId === runId &&
+          candidate.type === "assistant_message" &&
+          candidate.text.trim().length > 0,
+      )
+      .toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null;
+  return turnItem?.text;
+}
+
 export function subagentResultForRun(
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
   run: OrchestrationV2Run,
+  options?: {
+    readonly previousCompletedRun?: OrchestrationV2Run | undefined;
+  },
 ): {
   readonly text: string;
   readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
@@ -249,17 +283,25 @@ export function subagentResultForRun(
     turnItem.ordinal < failure.ordinal
       ? (message?.text ?? turnItem.text)
       : undefined;
+  const previousCompletedReport =
+    message === null && turnItem === null && options?.previousCompletedRun !== undefined
+      ? assistantReportTextForRun(projection, options.previousCompletedRun.id)
+      : undefined;
   const text =
     (failure?.type === "error"
-      ? reportBeforeFailure === undefined
-        ? failure.failure.message
-        : `${failure.failure.message}\n\nLast assistant message before the run failed:\n\n${reportBeforeFailure}`
+      ? reportBeforeFailure !== undefined
+        ? `${failure.failure.message}\n\nLast assistant message before the run failed:\n\n${reportBeforeFailure}`
+        : previousCompletedReport !== undefined
+          ? `${failure.failure.message}\n\nLast completed assistant report before automatic continuation failed:\n\n${previousCompletedReport}`
+          : failure.failure.message
       : undefined) ??
     message?.text ??
     turnItem?.text ??
     (run.status === "completed"
-      ? SUBAGENT_NO_RESULT_TEXT
-      : `Child task ended with status ${run.status}.`);
+      ? (previousCompletedReport ?? SUBAGENT_NO_RESULT_TEXT)
+      : previousCompletedReport !== undefined
+        ? `Child task ended with status ${run.status}.\n\nLast completed assistant report before automatic continuation ended:\n\n${previousCompletedReport}`
+        : `Child task ended with status ${run.status}.`);
   return {
     text,
     messageId: failure === undefined ? (message?.id ?? turnItem?.messageId ?? null) : null,

@@ -3656,6 +3656,7 @@ export const fr: PhraseCatalog = {
   "from coordinator": "du coordinateur",
   "from another agent": "d’un autre agent",
   "Sent by routine": "Envoyé par une routine",
+  "Continued automatically": "Poursuivi automatiquement",
   "Message received from coordinator · View coordinator":
     "Message reçu du coordinateur · Voir le coordinateur",
   "Sent by another agent": "Envoyé par un autre agent",

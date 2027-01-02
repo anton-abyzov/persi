@@ -3503,6 +3503,7 @@ export const zh: PhraseCatalog = {
   "from coordinator": "来自协调者",
   "from another agent": "来自另一个智能体",
   "Sent by routine": "由例行任务发送",
+  "Continued automatically": "自动继续",
   "Message received from coordinator · View coordinator": "已收到协调者的消息 · 查看协调者",
   "Sent by another agent": "由另一个智能体发送",
   "Copy details": "复制详情",

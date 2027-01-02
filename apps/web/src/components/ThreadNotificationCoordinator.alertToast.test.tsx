@@ -877,6 +877,43 @@ describe("an input-needed card says which thread asks what (1772)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("alerts on a new run failure even while an earlier blocker is carried (2143)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T09:05:00.000Z"));
+    try {
+      state.mode = "notifications-and-sound";
+      state.inApp = true;
+      state.inputAlerts = true;
+      state.focused = false;
+      state.visible = "hidden";
+      state.level = "coordinator";
+
+      await render();
+      // Initial blocker is raised and announced once.
+      state.idle = true;
+      state.turnError = false;
+      state.blocker = 'Say "publish X" to post the draft.';
+      state.runId = "run-27";
+      state.revision = "2026-09-13T09:01:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(1);
+      expect(state.notification.mock.calls[0]?.[1]?.body).toContain(
+        'Say "publish X" to post the draft.',
+      );
+
+      // A later FYI side turn fails while the same blocker stays carried -> must still alert on the failure.
+      state.idle = false;
+      state.runId = "run-28";
+      state.turnError = true;
+      state.revision = "2026-09-13T09:02:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(2);
+      expect(state.notification.mock.calls[1]?.[1]?.body).toBe("Stopped with an error");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // 1936: a toast says where it comes from and stays off the subagent on screen.

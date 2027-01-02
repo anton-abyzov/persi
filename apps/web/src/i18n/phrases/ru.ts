@@ -3622,6 +3622,7 @@ export const ru: PhraseCatalog = {
   "from coordinator": "от координатора",
   "from another agent": "от другого агента",
   "Sent by routine": "Отправлено рутиной",
+  "Continued automatically": "Продолжено автоматически",
   "Message received from coordinator · View coordinator":
     "Сообщение от координатора · Открыть координатора",
   "Sent by another agent": "Отправлено другим агентом",
