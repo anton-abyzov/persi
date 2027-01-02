@@ -48,6 +48,7 @@ import {
   hasExplicitPrematureStop,
   hasUnclassifiedIncrementTaskIds,
   hasUnnegatedStopPauseOrHoldWord,
+  hasUnresolvedInitialHoldClause,
   isAdditiveTaskAssignmentText,
   isAffirmativeOrChoiceCardAnswerText,
   isBareAffirmativeGoAheadText,
@@ -258,8 +259,9 @@ function resolveActiveStopOrScopeLimit(
       continue;
     }
     if (
-      (personStop !== null || otherStop !== null || (index > 0 && text.length <= 240)) &&
-      hasUnnegatedStopPauseOrHoldWord(text)
+      ((personStop !== null || otherStop !== null || (index > 0 && text.length <= 240)) &&
+        hasUnnegatedStopPauseOrHoldWord(text)) ||
+      (index === 0 && hasUnresolvedInitialHoldClause(text))
     ) {
       const fallbackStop: ActiveStopState = {
         scopedTaskKeys: extractScopedTaskKeys(text),
@@ -745,6 +747,12 @@ export function unfinishedWorkThreadEligible(input: {
   if (latestExecuted?.id !== completedRunId || latestExecuted.status !== "completed") {
     return false;
   }
+  const resolvedTrigger =
+    input.triggerMessage ??
+    input.messages?.find((msg) => String(msg.id) === String(latestExecuted.userMessageId));
+  if (resolvedTrigger?.scheduledTaskId != null || resolvedTrigger?.peerMessage != null) {
+    return false;
+  }
   if (subagents.some((subagent) => ACTIVE_SUBAGENT_STATUSES.has(subagent.status))) {
     return false;
   }
@@ -1032,14 +1040,15 @@ export function decideUnfinishedWorkContinuation(input: {
     !continuationTriggerWithoutNewerAuthority;
   const hasLaterAuthorityFollowup =
     isActiveAuthorityMessage && String(latestAuthorityMessage.id) !== initialAssignmentId;
-  const initialBriefAllowsAdmission =
+  const initialBriefOrdinaryWork =
     isActiveAuthorityMessage &&
     !hasLaterAuthorityFollowup &&
     !blocksIncrementFromPriorStop &&
     !readOnlyOrSideQuestion &&
     isOrdinaryInitialWorkBriefText(latestAuthorityText);
+  const initialBriefAllowsAdmission = initialBriefOrdinaryWork;
   const initialBriefTargetsBoundIncrement =
-    initialBriefAllowsAdmission &&
+    initialBriefOrdinaryWork &&
     input.increment !== undefined &&
     messageTargetsIncrementOrTasks(latestAuthorityMessage, input.increment.incrementId);
   const hasPriorWorkAuthority =

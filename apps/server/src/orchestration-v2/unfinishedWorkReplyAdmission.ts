@@ -416,7 +416,7 @@ export function unfinishedWorkContinuationPrompt(input: {
 }): string {
   const holdRule = input.preservesPublicationHold
     ? " Keep any user-set restriction intact (for example, keep publication and external posting on hold) while finishing all unblocked production, editing, and verification work."
-    : "";
+    : " Keep any user-set restriction intact while finishing all unblocked work.";
   if (input.kind === "increment" && input.incrementId !== undefined) {
     const listed = (input.remainingTaskIds ?? []).slice(0, 8).join(", ");
     const taskPart = listed.length > 0 ? ` (${listed})` : "";

@@ -55,6 +55,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:open(?:ing)?|fil(?:e|ing)|submit(?:ting)?|push(?:ing)?|commit(?:ting)?|merg(?:e|ing)|comment(?:ing)?|post(?:ing)?|publish(?:ing)?)\b[^.!?\n]{0,60}\b(?:to|on|in|against|into)\s+(?:(?:https?:\/\/)?(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org|sr\.ht|[a-z0-9-]+(?:\.[a-z0-9-]+)+\/)|(?!(?:origin|local|this|the|our|my|feat|feature|fix|bugfix|hotfix|chore|docs|test|refactor|release|specweave-studio|persi)\/)[a-z0-9][a-z0-9_.-]{1,38}\/[a-z0-9][a-z0-9_.-]{1,60}(?=$|[\s?!.,;:)])|(?:the\s+|a\s+|an\s+|their\s+)?(?:client|customer|partner|external|upstream|third[- ]party|someone\s+else(?:'s)?|other\s+team(?:'s)?)\s+(?:repo(?:sitory)?|project|codebase|fork|remote|branch|org))\b/i,
   /\b(?:rent(?:ing)?|buy(?:ing)?|leas(?:e|ing)|spin(?:ning)?\s+up|provision(?:ing)?|hir(?:e|ing))\s+(?:(?:a|an|the|new|extra|dedicated|cloud|remote|paid)\s+){0,2}(?:servers?|vms?|instances?|clusters?|gpus?|machines?|hosts?|runners?|vps|droplets?|ec2|boxes?|nodes?|domains?|cloud)\b/i,
   /\b(?:on|using|from|against)\s+(?!(?:My|Your|Our|This|The|A|An|Dev|Test|Local|Staging|Prod|Linux|Windows|Apple|Intel|Arm|CI|GitHub|GitLab|Docker|Node|Mac|MacBook|Preview|Finder)\b)[A-Z][a-z]{1,24}(?:'s)?\s+(?:mac|macbook|imac|iphone|ipad|phone|laptop|machine|computer|pc|device|workstation|account)\b/u,
+  /\b(?!(?:I|You|We|They|It|This|That|The|A|An|Dev|Test|Local|Staging|Prod|CI|GitHub|GitLab|Docker|Node|Mac|MacBook|Preview|Finder|Persi|Studio|Agent|Worker|Claude|Codex|Opus|Sonnet|Gemini|Antigravity|Copilot|Chrome|Safari|QuickTime|PowerPoint|Keynote|App|System|Server|Browser|User)\b)[A-Z][a-z]{1,24}\s+(?:is\s+(?:currently\s+|actively\s+)?(?:using|working\s+(?:in|on)|editing|presenting|sharing|watching|in\s+a\s+(?:call|meeting))|has\s+(?:it|that|this|the\s+(?:app|window|file|doc|document|screen))\s+open)\b/u,
   /\b(?:against|on|to)\s+(?:the\s+|a\s+)?(?:live|prod(?:uction)?)\s+(?:customer\s+)?(?:server|host|cluster|instance|db|database|environment|service|system|api|endpoint|machine)s?\b|\b(?:live|prod(?:uction)?)\s+customer\s+(?:server|db|database|data|environment|account|system)s?\b/i,
   /\bpush(?:ing)?\s+(?:a\s+|an\s+|the\s+|this\s+|these\s+|my\s+|our\s+)?(?:message|notification|alert|email|update|announcement)s?\s+to\b/i,
   // Data, schema, and ORM migrations or destructive production DB changes.
@@ -356,7 +357,7 @@ function splitSentences(text: string): ReadonlyArray<string> {
 const ALLOWED_ROUTINE_STEP_TAIL = new RegExp(
   [
     "^(?:",
-    "(?:suite|pass(?:\\s+#?\\d+)?|round(?:\\s+#?\\d+)?|run|checks?|tests?|now|again|today|here|first|next|please|locally|only|yet|",
+    "(?:suite|scripts?|pass(?:\\s+#?\\d+)?|round(?:\\s+#?\\d+)?|run|checks?|tests?|now|again|today|here|first|next|please|locally|only|yet|",
     "(?:on|in|for|of)\\s+(?:(?:the|this|that|our|my)\\s+)?",
     "(?:pr(?:\\s*#?\\d+)?|pull\\s+request(?:\\s*#?\\d+)?|branch|increment(?:\\s+#?\\d{4}[a-z]?(?:-[a-z0-9-]+)?)?|commit|fix|change|changes|task|worktree|repo|repository|git\\s+config|m\\d+|local(?:host)?)(?:\\s*:\\s*(?:run\\s+it|proceed|go\\s+ahead))?|",
     "to\\s+(?:open|create|update)\\s+(?:a\\s+|the\\s+|this\\s+)?(?:pr|pull\\s+request)|",

@@ -1277,5 +1277,17 @@ describe("fullAccessAskRefusal", () => {
         { label: "Hold for beta users first" },
       ]),
     ).toBeNull();
+
+    // Round 40 nits: hiding a window another person is actively using stays a card;
+    // asking to run the build and test script is refused as process_step_approval.
+    expect(
+      ask("Should I hide the window of the app Elena is using?", [
+        { label: "Yes" },
+        { label: "No" },
+      ]),
+    ).toBeNull();
+    expect(
+      ask("Should I run the build and test script?", [{ label: "Yes" }, { label: "No" }])?.category,
+    ).toBe("process_step_approval");
   });
 });

@@ -1218,5 +1218,168 @@ describe("live question cards, multi-line briefs, and conditional stop rules", (
     });
     expect(mergeUntilGreen?.kind).toBe("increment");
     expect(mergeUntilGreen?.preservesPublicationHold).toBe(false);
+
+    // Round 40 Finding 1: routine-triggered and peer-triggered runs never start unfinished-work continuations.
+    const routineMsg = {
+      id: MessageId.make("msg-routine"),
+      createdBy: "user" as const,
+      creationSource: "server" as const,
+      scheduledTaskId: "sched-1" as never,
+      senderThreadId: undefined,
+      peerMessage: undefined,
+      text: "Review open increments and report status only. Do not change any code.",
+      createdAt: "2027-01-01T10:00:00.000Z",
+    };
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-routine" }],
+        messages: [routineMsg],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: "The migration is not complete yet.",
+        defersToParent: false,
+      }),
+    ).toBeNull();
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-routine" },
+        ],
+        messages: [
+          personMsg("msg-1", "Implement the migration", "2027-01-01T09:00:00.000Z"),
+          routineMsg,
+        ],
+        subagents: [],
+        increment: threeTaskInc(),
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        completedAssistantText: "Status collected. The migration is not complete yet.",
+        defersToParent: false,
+      }),
+    ).toBeNull();
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-peer" }],
+        messages: [
+          {
+            ...routineMsg,
+            id: MessageId.make("msg-peer"),
+            scheduledTaskId: undefined,
+            peerMessage: {
+              messageId: "pm-1",
+              fromEnvironmentId: "env-1" as never,
+              kind: "finding" as const,
+              direction: "incoming" as const,
+            },
+          },
+        ],
+        subagents: [],
+        increment: threeTaskInc(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: "The migration is not complete yet.",
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // Round 40 Finding 2: "T-03 is on hold" excludes T-03; unparsed "except the last task"
+    // and unresolved initial hold clauses fail closed.
+    const heldTask = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [
+        personMsg(
+          "msg-1",
+          "Implement increment 2143. T-03 is on hold.",
+          "2027-01-01T10:00:00.000Z",
+        ),
+      ],
+      subagents: [],
+      increment: threeTaskInc(),
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "T-01 is done.",
+      defersToParent: false,
+    });
+    expect(heldTask?.kind).toBe("increment");
+    if (heldTask?.kind === "increment") {
+      expect(heldTask.remainingTaskIds).toEqual(["T-02"]);
+    }
+    for (const unparsedScope of [
+      "Implement increment 2143 except the last task",
+      "Implement increment 2143. The rollout task is on hold.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", unparsedScope, "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: threeTaskInc(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "T-01 is done.",
+          defersToParent: false,
+        }),
+        `unparsed scope should fail closed: ${unparsedScope}`,
+      ).toBeNull();
+    }
+
+    // Round 40 Finding 3: without/avoid/nothing-goes-live publication limits carry preservesPublicationHold=true.
+    for (const holdBrief of [
+      "Implement increment 2143 without merging",
+      "Implement increment 2143 without publishing anything",
+      "Implement increment 2143; avoid deploying",
+      "Implement increment 2143. Nothing goes live before Monday.",
+    ]) {
+      const dec = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", holdBrief, "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: threeTaskInc(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done.",
+        defersToParent: false,
+      });
+      expect(dec?.kind, `publication hold brief should continue: ${holdBrief}`).toBe("increment");
+      expect(dec?.preservesPublicationHold, `preservesPublicationHold: ${holdBrief}`).toBe(true);
+      expect(dec?.prompt).toContain("Keep any user-set restriction intact");
+    }
+
+    // Round 40 Finding 4: status/reporting initial requests never trigger admission implementation continuations.
+    for (const statusReq of [
+      "Give me the status of the migration",
+      "I need a status report on the migration",
+      "Run the tests and tell me the results",
+      "Document the current state of the migration",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", statusReq, "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: "The migration is not complete yet.",
+          defersToParent: false,
+        }),
+        `status request should not trigger implementation continuation: ${statusReq}`,
+      ).toBeNull();
+    }
   });
 });
