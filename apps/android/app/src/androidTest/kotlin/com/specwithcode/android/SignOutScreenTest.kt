@@ -48,6 +48,7 @@ class SignOutScreenTest {
     private val viaAccount = MachineSummary("env-mini", "Mini", MachineStatus.Connected, viaConnect = true)
     private val paired = MachineSummary("env-office", "Office", MachineStatus.Connected)
     private val account = Account()
+    private lateinit var app: AppViewModel
 
     /** The notification question is a system dialog that would cover the screens. */
     @Before fun notificationsAlreadyAsked() {
@@ -58,16 +59,25 @@ class SignOutScreenTest {
     private fun show(vararg machines: MachineSummary): AppModel {
         val settings = InMemorySettingsStore()
         val holder = AppSessionHolder(settings, liveEngine = { Engine(machines.toList()) })
-        val app = AppViewModel(holder, settings, account)
+        app = AppViewModel(holder, settings, account)
         compose.setContent {
             WeaveTheme(appearance = AppearancePreference.System, dynamicColor = false) { AppNavHost(app, "1.0", 1) }
         }
         waitFor("home.settings")
+        // The app listens to the account on its own: a change before that would never be heard.
+        compose.waitUntil(15_000) { account.signedIn.subscriptionCount.value > 0 }
         return holder.current.model
     }
 
     private fun waitFor(tag: String) =
         compose.waitUntil(15_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+
+    /** Ends the session and waits until the screens know it: the app reads the sign-in off the main thread. */
+    private fun endElsewhere() {
+        account.signedIn.value = false
+        compose.waitUntil(15_000) { !app.signIn.value.signedIn }
+        compose.waitForIdle()
+    }
 
     private fun signOutInSettings() {
         compose.onNodeWithTag("home.settings").performClick()
@@ -87,8 +97,8 @@ class SignOutScreenTest {
 
     @Test fun anAccountThatEndsElsewhereShowsWelcomeOnceTheComputersGo() {
         val model = show(viaAccount)
-        account.signedIn.value = false
-        compose.waitForIdle()
+        endElsewhere()
+        compose.onNodeWithTag("welcome.screen").assertDoesNotExist()
         model.update { it.copy(machines = emptyList()) }
         waitFor("welcome.screen")
     }
@@ -98,14 +108,13 @@ class SignOutScreenTest {
         model.update { it.copy(machines = emptyList()) }
         compose.waitForIdle()
         compose.onNodeWithTag("welcome.screen").assertDoesNotExist()
-        account.signedIn.value = false
+        endElsewhere()
         waitFor("welcome.screen")
     }
 
     @Test fun aComputerPairedWithALinkKeepsHomeAfterTheSignOut() {
         val model = show(viaAccount, paired)
-        account.signedIn.value = false
-        compose.waitForIdle()
+        endElsewhere()
         model.update { it.copy(machines = listOf(paired)) }
         compose.waitForIdle()
         compose.onNodeWithTag("home.settings").assertExists()
