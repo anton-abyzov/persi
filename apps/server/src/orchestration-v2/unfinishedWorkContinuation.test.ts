@@ -1136,6 +1136,8 @@ describe("unfinishedWorkContinuation", () => {
       "Stop the dev server. Stop everything.",
       "Stop the server. We are done.",
       "Stop the dev server, don't touch anything else",
+      "Stop asking. I got it from here.",
+      "Stop the server. Enough.",
     ];
     for (const phrase of mustStopPhrases) {
       expect(
@@ -1157,6 +1159,9 @@ describe("unfinishedWorkContinuation", () => {
       "Stop asking for approval",
       "Stop using mocks",
       "Stop waiting for CI",
+      "Stop asking and keep going, I'll review at the end",
+      "Stop the dev server, then finish. I'll be away.",
+      "Stop asking me and don't stop until it's done",
       "Continue",
     ];
     for (const phrase of nonStopPhrases) {
@@ -1349,5 +1354,66 @@ describe("unfinishedWorkContinuation", () => {
       completedAssistantText: "Completed T-01.",
     });
     expect(deletedQueueStopPreserved).toBeNull();
+
+    // Round 5 Medium #1: if the person said Continue after Stop and the app restarted
+    // mid-run (marking that run cancelled WITH a non-null startedAt), the old Stop stays cleared.
+    const restartedContinueClearsStop = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+        {
+          id: "run-2",
+          ordinal: 2,
+          status: "cancelled",
+          userMessageId: "msg-continue",
+          startedAt: "2027-01-01T10:05:00.000Z",
+        },
+        { id: "run-3", ordinal: 3, status: "completed", userMessageId: "limit-resume:run-2" },
+      ],
+      messages: [
+        {
+          id: MessageId.make("msg-1"),
+          runId: "run-1",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2027-01-01T10:00:00.000Z",
+          text: "Implement increment 2143",
+        },
+        {
+          id: MessageId.make("msg-continue"),
+          runId: "run-2",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2027-01-01T10:05:00.000Z",
+          text: "Continue",
+        },
+        {
+          id: MessageId.make("limit-resume:run-2"),
+          runId: "run-3",
+          createdBy: "user",
+          creationSource: "server",
+          createdAt: "2027-01-01T10:08:00.000Z",
+          text: "Continue where you left off.",
+        },
+      ],
+      allTurnItems: [
+        {
+          type: "run_interrupt_request",
+          runId: "run-1",
+          cause: "user_stop",
+          completedAt: "2027-01-01T10:02:00.000Z",
+          message: "Stopped by user",
+        },
+      ],
+      subagents: [],
+      completedRunId: "run-3",
+      completedRunTurnItems: [{ type: "command_execution" }],
+      defersToParent: false,
+      coordinatorThreadId: "project-coordinator:p1",
+      increment: activeIncrement(),
+      completedAssistantText: "Completed T-01.",
+    });
+    expect(restartedContinueClearsStop?.kind).toBe("increment");
   });
 });

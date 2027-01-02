@@ -67,7 +67,7 @@ const STOP_HABIT_OR_IMMEDIATE_RESUME =
 
 // Trailing stop, defer, or handoff clause after a technical-stop or habit prefix keeps Stop final.
 const TRAILING_STOP_OR_HANDOFF =
-  /\b(?:stop|pause|halt|cancel|abort|wait|leave|hold\s+off|don't|do\s+not|i'll|i\s+will|(?:we(?:'re|\s+are)|i(?:'m|\s+am)|that(?:'s|\s+is)|all)\s+done|done\s+for\s+(?:now|today)|that(?:'s|\s+is)\s+enough)\b/iu;
+  /(?:(?<!\b(?:don't|do\s+not)\s+)\b(?:stop|pause|halt|cancel|abort)\b|\b(?:wait|leave|hold\s+off|enough)\b|\b(?:don't|do\s+not)(?!\s+(?:stop|pause|halt|wait|ask)\b)|\bi(?:'ll|\s+will)\s+(?:take\s+over|handle|do\s+it|merge|finish|fix|run|push|continue|resume|check\s+in|let\s+you\s+know)\b|\bi(?:'ve|\s+have)?\s+got\s+(?:it|this)\s+from\s+here\b|\b(?:we(?:'re|\s+are)|i(?:'m|\s+am)|that(?:'s|\s+is)|all)\s+done\b|\bdone\s+for\s+(?:now|today)\b)/iu;
 
 const PERSON_CONTINUE_IMPERATIVE =
   /\b(?:continue|keep\s+going|proceed|resume|finish|complete|implement|build|fix|ship|merge|go\s+ahead|carry\s+on|do\s+it|get\s+it\s+done)\b/iu;
@@ -242,6 +242,7 @@ export interface UnfinishedWorkRunSlice {
   readonly userMessageId: string;
   readonly startMessageId?: string | null | undefined;
   readonly queueHeld?: boolean | undefined;
+  readonly startedAt?: unknown;
 }
 
 function latestMatchingMessage(
@@ -316,6 +317,7 @@ export function hasUnresolvedPersonStopButton(
   runs: ReadonlyArray<
     Pick<UnfinishedWorkRunSlice, "id" | "ordinal" | "userMessageId"> & {
       readonly status?: string | undefined;
+      readonly startedAt?: unknown;
     }
   >,
   messages: ReadonlyArray<MessageProvenanceSlice>,
@@ -332,7 +334,11 @@ export function hasUnresolvedPersonStopButton(
     const runId = String(run.id);
     const userMessageId = String(run.userMessageId);
     runOrdinalById.set(runId, run.ordinal);
-    if (run.status === "cancelled" || run.status === "queued") {
+    // A queued run deleted before starting has status "cancelled" with empty startedAt.
+    // A run that already started and was later cancelled by a restart/crash counts as started.
+    const neverStarted =
+      run.status === "queued" || (run.status === "cancelled" && run.startedAt == null);
+    if (neverStarted) {
       unstartedRunIds.add(runId);
       unstartedUserMessageIds.add(userMessageId);
     } else {

@@ -573,17 +573,23 @@ function EnvironmentNotifications({
         coordinatorThreadId,
       );
       // Suppress a fresh message-blocker episode during a limit/failure only when
-      // the run's own operational notice will actually be sent for this thread
-      // (a known prior state + project level allows non-request news). That avoids
-      // consuming the question episode before a limit auto-resume finishes cleanly
-      // while ensuring delegated workers or cold-opened failed threads still alert.
+      // the run's own operational notice will actually be delivered for this thread
+      // (a known prior state, user settings allow in-app or desktop news, project
+      // level allows non-request news, and for terminal failures only on the exact
+      // transition tick where the failure notice fires). That avoids consuming the
+      // question episode before a limit auto-resume finishes cleanly while ensuring
+      // default settings, delegated workers, and cold-opened failed threads still alert.
       const operationalAttention =
         !isNestedSubagent && (status === "limited" || status === "failed")
           ? `${thread.latestRun?.runId ?? ""}:${status}`
           : null;
+      const operationalNoticeEnabledByUser =
+        latest.current.inAppNotificationsEnabled || hasDesktopNotifications(latest.current.mode);
       const operationalNoticeWillSend =
-        Boolean(prior) &&
+        prior !== undefined &&
         operationalAttention !== null &&
+        operationalNoticeEnabledByUser &&
+        (status === "limited" || operationalAttention !== prior.attention) &&
         projectAlertAllowed(
           levels.current.get(thread.projectId) ?? projectNotificationLevel(null),
           {

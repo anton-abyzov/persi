@@ -723,6 +723,34 @@ describe("an input-needed card says which thread asks what (1772)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("alerts on an open question on a failed main thread under default settings (off + in-app off + inputAlerts on) (2143)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T09:05:00.000Z"));
+    try {
+      state.mode = "off";
+      state.inApp = false;
+      state.inputAlerts = true;
+      state.focused = true;
+      state.visible = "visible";
+      state.level = "coordinator";
+
+      await render();
+      // Main thread transitions to failed while carrying an open question.
+      // Because default settings disable operational failure news, the question must still alert via toast.
+      state.blocker = 'Say "publish X" to post the draft.';
+      state.turnError = true;
+      state.runId = "run-22";
+      state.revision = "2026-09-13T09:01:00.000Z";
+      await render();
+      expect(state.add).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(state.add.mock.calls[0]?.[0])).toContain(
+        'Say \\"publish X\\" to post the draft.',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // 1936: a toast says where it comes from and stays off the subagent on screen.

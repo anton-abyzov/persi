@@ -563,6 +563,56 @@ describe("fullAccessAskRefusal", () => {
         [{ label: "Proceed" }, { label: "Not yet" }],
         "Close increment 2143",
       ],
+      [
+        "run release script + close increment",
+        "Should I run the release script and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "run deploy script on production + close increment",
+        "Should I run the deploy script on production and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence run release script + close increment",
+        "I'll run the release script, then close increment 2143. OK to proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence ship v2.1 to npm + close increment",
+        "I'll ship v2.1 to npm and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence message Maria + close increment",
+        "I'll message Maria and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence make repository public + close increment",
+        "I'll make the repository public and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "direct ship v2.1 to npm + close increment",
+        "Should I ship v2.1 to npm and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "clean up local changes + close increment",
+        "Should I clean up local changes and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "clean local branches + close increment",
+        "Should I clean the local branches and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "submit PR to upstream project + close increment",
+        "Should I submit PR #12 to the upstream project and close increment 2143?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
     ];
     for (const [label, question, options, header] of mustAskCards) {
       expect(ask(question, options, header ? { header } : undefined), label).toBeNull();
