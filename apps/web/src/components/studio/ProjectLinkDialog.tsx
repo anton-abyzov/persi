@@ -276,7 +276,6 @@ export function ProjectLinkDialog({
   const resuming = sides ? linkIsResuming(sides.kept, sides.joining) : false;
   const rows = useMemo(
     () => (sides ? noteMergeRows(sides.kept.notes, sides.joining.notes) : []),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [previews, kept],
   );
   const shownRows = rows.filter((row) => row.kind === "copy" || row.kind === "conflict");
@@ -346,7 +345,6 @@ export function ProjectLinkDialog({
       !machineProblem
     )
       void review();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, autoReview, joining, target?.id, machineProblem]);
 
   const link = async () => {
@@ -776,7 +774,6 @@ function LinkReview({
           value={kept}
           onValueChange={(value) => onKept(value === "there" ? "there" : "here")}
           aria-label="Coordinator stays on"
-          className="gap-2"
         >
           {(["here", "there"] as const).map((side) => (
             <label
@@ -859,7 +856,7 @@ function LinkReview({
                     value={choices[row.name] ?? ""}
                     onValueChange={(value) => onChoice(row.name, value as NoteChoice)}
                     aria-label={`Which ${row.name} to keep`}
-                    className="flex flex-wrap gap-4"
+                    className="flex-row flex-wrap"
                   >
                     {(
                       [

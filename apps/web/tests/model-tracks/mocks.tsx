@@ -22,12 +22,12 @@ export const useOptionalSettingsScope = useSettingsScope;
 export const useScopedSettings = () => settings;
 export const useScopedSettingsMixed = () => false;
 export const useUpdateScopedSettings = () => () => undefined;
-// The info button the page draws, with its words as a hover title; no popup machinery.
+// The info button the page draws, with its words exposed via aria-description; no popup machinery.
 export const PolicyTooltip = (props: { readonly label?: string; readonly children: string }) => (
   <span
     role="img"
     aria-label={props.label}
-    title={props.children}
+    aria-description={props.children}
     className="inline-flex size-4 items-center justify-center rounded-full border border-muted-foreground/50 text-3xs text-muted-foreground"
   >
     i

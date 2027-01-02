@@ -6,32 +6,32 @@
 // them, a plain one for the window's own machine and a right-to-left one, light and
 // dark (1436 AC-08 to AC-10). Both the 3px leading edge and the 1px border
 // must reach 3:1 against the canvas. Text must retain the plain card's contrast.
-import assert from "node:assert/strict";
-import fs from "node:fs/promises";
-import http from "node:http";
-import { createRequire } from "node:module";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 process.env.PWDEBUG = "0";
 process.env.PLAYWRIGHT_HTML_OPEN = "never";
 const { chromium } = process.env.STUDIO_PLAYWRIGHT_MODULE
-  ? await import(pathToFileURL(process.env.STUDIO_PLAYWRIGHT_MODULE).href)
-  : createRequire(path.resolve("apps/server/package.json"))("playwright-core");
-const output = path.resolve(process.argv[2] ?? ".artifacts/machine-toast/evidence");
-await fs.mkdir(output, { recursive: true });
-const root = path.resolve(".artifacts/machine-toast/site");
-const server = http.createServer(async (req, res) => {
+  ? await import(NodeURL.pathToFileURL(process.env.STUDIO_PLAYWRIGHT_MODULE).href)
+  : NodeModule.createRequire(NodePath.resolve("apps/server/package.json"))("playwright-core");
+const output = NodePath.resolve(process.argv[2] ?? ".artifacts/machine-toast/evidence");
+await NodeFSP.mkdir(output, { recursive: true });
+const root = NodePath.resolve(".artifacts/machine-toast/site");
+const server = NodeHttp.createServer(async (req, res) => {
   try {
     const pathname = new URL(req.url, "http://localhost").pathname;
-    const file = path.resolve(root, `.${pathname === "/" ? "/index.html" : pathname}`);
-    assert(file.startsWith(root + path.sep));
+    const file = NodePath.resolve(root, `.${pathname === "/" ? "/index.html" : pathname}`);
+    NodeAssert.ok(file.startsWith(root + NodePath.sep));
     res.setHeader(
       "Content-Type",
       { ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" }[
-        path.extname(file)
+        NodePath.extname(file)
       ] ?? "text/html",
     );
-    res.end(await fs.readFile(file));
+    res.end(await NodeFSP.readFile(file));
   } catch {
     res.writeHead(404).end();
   }
@@ -121,7 +121,7 @@ for (const theme of ["light", "dark"]) {
     await page.locator('[data-slot="toast-title"]').waitFor();
     await page.waitForTimeout(700);
     const style = await read();
-    const file = path.join(output, `toast-${name}-${theme}.png`);
+    const file = NodePath.join(output, `toast-${name}-${theme}.png`);
     await page.screenshot({ path: file });
     results.shots.push({ theme, name, file, style });
     if (name === "own-machine") {
@@ -180,15 +180,15 @@ await browser.close();
 server.close();
 results.errors = errors;
 results.failures = failures;
-await fs.writeFile(
-  path.join(output, "machine-toast-results.json"),
+await NodeFSP.writeFile(
+  NodePath.join(output, "machine-toast-results.json"),
   JSON.stringify(results, null, 2) + "\n",
 );
 for (const row of results.colors)
   console.log(
     `${row.theme.padEnd(5)} ${row.color.padEnd(7)} edge ${row.edge}:1  border ${row.border}:1`,
   );
-console.log(`results: ${path.join(output, "machine-toast-results.json")}`);
+console.log(`results: ${NodePath.join(output, "machine-toast-results.json")}`);
 if (errors.length) console.error(errors.join("\n"));
 if (errors.length || failures.length) {
   console.error(failures.join("\n"));

@@ -2905,7 +2905,7 @@ function LegacyProjectFold(props: {
         <Icon aria-hidden className="size-3.5" />
         {props.open ? `Hide ${label.toLowerCase()}` : `${label} (${props.projects.length})`}
         {!props.open && (props.waiting ?? 0) > 0 ? (
-          <span className="rounded-full bg-sidebar-accent px-1.5 font-medium text-sidebar-foreground">
+          <span className="rounded-full bg-accent px-1.5 font-medium text-sidebar-foreground">
             {props.waiting}
             <span className="sr-only">{props.waiting === 1 ? " needs you" : " need you"}</span>
           </span>
