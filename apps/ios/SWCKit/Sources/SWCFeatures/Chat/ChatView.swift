@@ -1253,8 +1253,12 @@ private struct ChatScreen: View {
       }
       return ConnectionNotice(message: message, kind: .warn, action: { model.engine.reconnect(machineId: machineId) })
     }
-    // When the machine is already online, cached messages reconcile with the
-    // live snapshot in milliseconds; avoid flashing a "reconnects" banner.
+    // When the machine is online, normal cached reconciliation finishes in
+    // milliseconds without flashing a banner. If the thread's subscription is
+    // held by a non-retryable error, tell the user why controls are disabled.
+    if session.isStale, session.subscriptionHeld {
+      return ConnectionNotice(message: "Showing saved messages. Live updates resume when \(label) reconnects.", kind: .info, action: nil)
+    }
     return router.aideStandInLine(for: target, in: model).map { ConnectionNotice(message: $0, kind: .info, action: nil) }
   }
 

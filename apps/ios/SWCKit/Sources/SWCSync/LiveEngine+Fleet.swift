@@ -89,13 +89,13 @@ extension LiveEngine {
   /// Never called on streaming deltas; triggered on synchronized catch-up,
   /// turn completion, session close, and backgrounding.
   func persistLaunchSnapshot(immediate: Bool = false) {
-    guard let launchStore else { return }
+    guard let launchStore, !machines.isEmpty else { return }
     launchSaveTask?.cancel()
     if immediate {
       launchSaveTask = nil
       let snapshot = buildLaunchSnapshot()
+      let gen = launchStore.currentGeneration()
       Task {
-        let gen = await launchStore.currentGeneration()
         _ = await launchStore.save(snapshot, expectedGeneration: gen)
       }
       return
@@ -105,7 +105,7 @@ extension LiveEngine {
       guard !Task.isCancelled, let self, let launchStore = self.launchStore else { return }
       self.launchSaveTask = nil
       let snapshot = self.buildLaunchSnapshot()
-      let gen = await launchStore.currentGeneration()
+      let gen = launchStore.currentGeneration()
       _ = await launchStore.save(snapshot, expectedGeneration: gen)
     }
   }

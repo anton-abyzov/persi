@@ -237,7 +237,9 @@ extension LiveEngine {
 
   public func close(_ session: ChatSession) {
     guard let controller = controllers[session.id], controller.session === session else { return }
-    persistControllerIfSynchronized(controller)
+    if machines[controller.environmentId] != nil {
+      persistControllerIfSynchronized(controller)
+    }
     controller.cancel()
     controllers[session.id] = nil
     guard machines[controller.environmentId] != nil else { return }
@@ -528,16 +530,28 @@ extension LiveEngine {
   }
 
   func persistControllerIfSynchronized(_ controller: SessionController) {
-    guard controller.isSynchronized, let projection = controller.projection else { return }
+    guard machines[controller.environmentId] != nil,
+          controller.isSynchronized,
+          let projection = controller.projection else { return }
+    let key = ThreadSnapshotCache.cacheKey(environmentId: controller.environmentId, threadId: projection.thread.id)
+    guard !deletedThreadKeys.contains(key) else { return }
     persistController(controller, projection: projection)
   }
 
   private func persistController(_ controller: SessionController, projection: ThreadProjection) {
     let snapshot = cachedThreadSnapshot(for: controller, projection: projection)
-    prehydratedThreads[controller.target] = snapshot
+    // Keep at most the single active launch target in `prehydratedThreads` (bounded)
+    // so closed chats remain strictly capped by `retainedThreadLimit` and disk LRU.
+    if controller.target == lastOpenedTarget {
+      var bounded = snapshot
+      bounded.projection = ThreadSnapshotCache.sanitize(projection, maxVisibleItems: 20, maxPayloadBytes: 2048, maxTextBytes: 4096)
+      prehydratedThreads = [controller.target: bounded]
+    }
     guard let threadCache else { return }
+    // Capture the generation synchronously on @MainActor at snapshot time so any
+    // subsequent machine removal, thread deletion, or sign-out drops this write.
+    let gen = threadCache.currentGeneration()
     Task {
-      let gen = await threadCache.currentGeneration()
       _ = await threadCache.save(snapshot, expectedGeneration: gen)
     }
   }
@@ -632,6 +646,7 @@ extension LiveEngine {
       assign(session, \.sendBlockedReason, SyncError.unknownMachine.localizedDescription)
       assign(session, \.teamRulesNotice, nil)
       assign(session, \.isStale, controller.projection != nil)
+      assign(session, \.subscriptionHeld, false)
       return
     }
     let online = entry.isOnline
@@ -641,6 +656,7 @@ extension LiveEngine {
     assign(session, \.machineLastSeenAt, entry.lastSeenAt)
     assign(session, \.machineSettling, entry.isSettling(at: options.now()))
     assign(session, \.isStale, controller.projection != nil && (!online || !controller.isSynchronized))
+    assign(session, \.subscriptionHeld, controller.heldUntilNewSocket)
 
     let shell = controller.threadId.flatMap(entry.thread)
     let displayedShell = shell ?? controller.threadId.flatMap(entry.effectiveThread)
@@ -1093,11 +1109,21 @@ extension LiveEngine {
     }
     try await dispatch(command, on: thread.environmentId)
     if case .delete = action {
-      prehydratedThreads[.thread(thread)] = nil
-      if lastOpenedTarget == .thread(thread) { lastOpenedTarget = nil }
+      let deletedKey = ThreadSnapshotCache.cacheKey(environmentId: thread.environmentId, threadId: thread.threadId)
+      deletedThreadKeys.insert(deletedKey)
+      let target = ChatTarget.thread(thread)
+      prehydratedThreads[target] = nil
+      retainedThreads[target] = nil
+      retainedOrder.removeAll { $0 == target }
+      if let openController = controllers[target] {
+        openController.isSynchronized = false
+        openController.projection = nil
+      }
+      if lastOpenedTarget == target { lastOpenedTarget = nil }
       if let threadCache {
         let env = thread.environmentId
         let tid = thread.threadId
+        threadCache.markRemoved(environmentId: env, threadId: tid)
         Task { await threadCache.remove(environmentId: env, threadId: tid) }
       }
       persistLaunchSnapshot(immediate: true)

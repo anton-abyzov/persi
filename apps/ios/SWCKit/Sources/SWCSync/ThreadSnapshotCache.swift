@@ -100,10 +100,14 @@ public actor ThreadSnapshotCache {
   public let directory: URL
   public let limits: Limits
   private let now: @Sendable () -> Date
+  private struct GenerationState: Sendable {
+    var generation: UInt64 = 0
+    var environmentTombstones: [String: UInt64] = [:]
+    var threadTombstones: [String: UInt64] = [:]
+  }
+
   private var index: Index?
-  private var generation: UInt64 = 0
-  private var environmentTombstones: [String: UInt64] = [:]
-  private var threadTombstones: [String: UInt64] = [:]
+  private let generationState = OSAllocatedUnfairLock(initialState: GenerationState())
 
   public init(
     fleetDirectory: URL,
@@ -127,12 +131,42 @@ public actor ThreadSnapshotCache {
     return "\(hex).json"
   }
 
-  /// Captures the current write generation before preparing an async save.
-  public func currentGeneration() -> UInt64 { generation }
+  /// Captures the current write generation synchronously when preparing a save.
+  public nonisolated func currentGeneration() -> UInt64 {
+    generationState.withLock { $0.generation }
+  }
+
+  /// Synchronously advances the wipe barrier for one thread so any in-flight
+  /// save captured earlier is rejected even before `remove` runs on the actor.
+  public nonisolated func markRemoved(environmentId: String, threadId: String) {
+    let key = Self.cacheKey(environmentId: environmentId, threadId: threadId)
+    generationState.withLock { state in
+      state.generation &+= 1
+      state.threadTombstones[key] = state.generation
+    }
+  }
+
+  /// Synchronously advances the wipe barrier for one machine so any in-flight
+  /// save captured earlier is rejected even before `removeAll` runs on the actor.
+  public nonisolated func markRemoved(environmentId: String) {
+    generationState.withLock { state in
+      state.generation &+= 1
+      state.environmentTombstones[environmentId] = state.generation
+    }
+  }
+
+  /// Synchronously advances the global wipe barrier so any in-flight save
+  /// captured earlier is rejected even before `clearAll` runs on the actor.
+  public nonisolated func markCleared() {
+    generationState.withLock { state in
+      state.generation &+= 1
+      state.environmentTombstones["*"] = state.generation
+    }
+  }
 
   /// Loads a cached snapshot if present and within TTL, updating LRU access time.
   public func load(environmentId: String, threadId: String) -> CachedThreadSnapshot? {
-    var idx = loadIndex()
+    guard var idx = loadIndexIfAccessible() else { return nil }
     let key = Self.cacheKey(environmentId: environmentId, threadId: threadId)
     guard var entry = idx.entries[key] else { return nil }
     let current = now()
@@ -172,9 +206,18 @@ public actor ThreadSnapshotCache {
   ) -> Bool {
     let key = Self.cacheKey(environmentId: snapshot.environmentId, threadId: snapshot.threadId)
     if let expected = expectedGeneration {
-      if let envTomb = environmentTombstones[snapshot.environmentId], expected < envTomb { return false }
-      if let threadTomb = threadTombstones[key], expected < threadTomb { return false }
-      if let globalTomb = environmentTombstones["*"], expected < globalTomb { return false }
+      let rejected = generationState.withLock { state -> Bool in
+        if let envTomb = state.environmentTombstones[snapshot.environmentId], expected < envTomb { return true }
+        if let threadTomb = state.threadTombstones[key], expected < threadTomb { return true }
+        if let globalTomb = state.environmentTombstones["*"], expected < globalTomb { return true }
+        return false
+      }
+      if rejected { return false }
+    }
+    guard var idx = loadIndexIfAccessible() else {
+      // Index exists on disk but is temporarily unreadable (e.g. before first unlock).
+      // Refuse to overwrite it so existing cached threads are never orphaned.
+      return false
     }
     guard let (encoded, _) = Self.encodeBounded(
       snapshot,
@@ -185,7 +228,6 @@ public actor ThreadSnapshotCache {
       return false
     }
 
-    var idx = loadIndex()
     let name = Self.fileName(for: key)
     let url = directory.appendingPathComponent(name)
     do {
@@ -212,21 +254,23 @@ public actor ThreadSnapshotCache {
 
   /// Removes one cached thread and bumps its tombstone generation.
   public func remove(environmentId: String, threadId: String) {
-    generation &+= 1
+    markRemoved(environmentId: environmentId, threadId: threadId)
     let key = Self.cacheKey(environmentId: environmentId, threadId: threadId)
-    threadTombstones[key] = generation
-    var idx = loadIndex()
-    if let entry = idx.entries[key] {
-      removeEntry(key: key, entry: entry, index: &idx)
-      saveIndex(idx)
+    if var idx = loadIndexIfAccessible() {
+      if let entry = idx.entries[key] {
+        removeEntry(key: key, entry: entry, index: &idx)
+        saveIndex(idx)
+      }
+    } else {
+      // Best-effort direct file removal without clobbering an unreadable index.
+      try? FileManager.default.removeItem(at: directory.appendingPathComponent(Self.fileName(for: key)))
     }
   }
 
   /// Removes all cached threads belonging to `environmentId`.
   public func removeAll(for environmentId: String) {
-    generation &+= 1
-    environmentTombstones[environmentId] = generation
-    var idx = loadIndex()
+    markRemoved(environmentId: environmentId)
+    guard var idx = loadIndexIfAccessible() else { return }
     let keys = idx.entries.values.filter { $0.environmentId == environmentId }.map(\.key)
     guard !keys.isEmpty else { return }
     for key in keys {
@@ -239,14 +283,18 @@ public actor ThreadSnapshotCache {
 
   /// Prunes cached threads for `environmentId` that no longer exist in the live shell.
   public func prune(environmentId: String, keepingThreadIds validIds: Set<String>) {
-    var idx = loadIndex()
+    guard var idx = loadIndexIfAccessible() else { return }
     let stale = idx.entries.values.filter {
       $0.environmentId == environmentId && !validIds.contains($0.threadId)
     }
     guard !stale.isEmpty else { return }
-    generation &+= 1
+    generationState.withLock { state in
+      state.generation &+= 1
+      for entry in stale {
+        state.threadTombstones[entry.key] = state.generation
+      }
+    }
     for entry in stale {
-      threadTombstones[entry.key] = generation
       removeEntry(key: entry.key, entry: entry, index: &idx)
     }
     saveIndex(idx)
@@ -254,8 +302,7 @@ public actor ThreadSnapshotCache {
 
   /// Wipes every cached thread on disk (e.g. Connect sign-out or account removal).
   public func clearAll() {
-    generation &+= 1
-    environmentTombstones["*"] = generation
+    markCleared()
     index = Index()
     if let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
       for file in files { try? FileManager.default.removeItem(at: file) }
@@ -263,10 +310,10 @@ public actor ThreadSnapshotCache {
   }
 
   /// Current number of indexed cached threads (for tests & diagnostics).
-  public func count() -> Int { loadIndex().entries.count }
+  public func count() -> Int { loadIndexIfAccessible()?.entries.count ?? 0 }
 
   /// Total bytes tracked in the index (for tests & diagnostics).
-  public func totalBytes() -> Int { loadIndex().entries.values.reduce(0) { $0 + $1.bytes } }
+  public func totalBytes() -> Int { loadIndexIfAccessible()?.entries.values.reduce(0) { $0 + $1.bytes } ?? 0 }
 
   // MARK: - Sanitization & Bounding
 
@@ -280,26 +327,40 @@ public actor ThreadSnapshotCache {
   ) -> (Data, CachedThreadSnapshot)? {
     var itemCap = max(1, maxVisibleItems)
     let minCap = min(12, itemCap)
+    // Scale message text cap with `maxFileBytes` because each message appears in
+    // `messages`, `turnItems`, and `visibleTurnItems` (~3x wire footprint).
+    var textCap = min(max(maxPayloadBytes * 2, 16 * 1024), max(512, maxFileBytes / 5))
+    var payloadCap = min(maxPayloadBytes, textCap)
     while true {
       var candidate = snapshot
       candidate.projection = sanitize(
         snapshot.projection,
         maxVisibleItems: itemCap,
-        maxPayloadBytes: maxPayloadBytes
+        maxPayloadBytes: payloadCap,
+        maxTextBytes: textCap
       )
       guard let data = try? WireCoding.encoder.encode(candidate) else { return nil }
       if data.count <= maxFileBytes {
         return (data, candidate)
       }
-      if itemCap <= minCap {
-        // Last attempt: drop to 4 most recent items + pending requests.
-        if itemCap > 4 {
-          itemCap = 4
-          continue
-        }
-        return nil
+      if itemCap > minCap {
+        itemCap = max(minCap, itemCap / 2)
+        continue
       }
-      itemCap = max(minCap, itemCap / 2)
+      if itemCap > 4 {
+        itemCap = 4
+        continue
+      }
+      if textCap > 512 {
+        textCap = max(512, textCap / 2)
+        payloadCap = min(payloadCap, textCap)
+        continue
+      }
+      if itemCap > 1 {
+        itemCap = 1
+        continue
+      }
+      return nil
     }
   }
 
@@ -309,8 +370,10 @@ public actor ThreadSnapshotCache {
   public nonisolated static func sanitize(
     _ projection: ThreadProjection,
     maxVisibleItems: Int = 80,
-    maxPayloadBytes: Int = 8 * 1024
+    maxPayloadBytes: Int = 8 * 1024,
+    maxTextBytes: Int? = nil
   ) -> ThreadProjection {
+    let resolvedTextCap = maxTextBytes ?? max(maxPayloadBytes * 2, 16 * 1024)
     let pendingRequestIds = Set(projection.runtimeRequests.filter(\.isPending).map(\.id))
 
     let visible = projection.visibleTurnItems
@@ -330,7 +393,7 @@ public actor ThreadSnapshotCache {
 
     let sanitizedVisible = retainedVisible.map { row -> ProjectedTurnItem in
       var copy = row
-      copy.item = sanitizeTurnItem(row.item, maxPayloadBytes: maxPayloadBytes)
+      copy.item = sanitizeTurnItem(row.item, maxPayloadBytes: maxPayloadBytes, maxTextBytes: resolvedTextCap)
       return copy
     }
 
@@ -347,13 +410,13 @@ public actor ThreadSnapshotCache {
       retainedMessageIds.contains(msg.id)
     }.map { msg -> ConversationMessage in
       var copy = msg
-      copy.text = truncateUTF8(copy.text, maxBytes: max(maxPayloadBytes * 2, 16 * 1024))
+      copy.text = truncateUTF8(copy.text, maxBytes: resolvedTextCap)
       copy.context = nil
       return copy
     }
     let retainedPlans = projection.plans.filter { retainedPlanIds.contains($0.id) }
     let retainedTurnItems = projection.turnItems.filter { retainedItemIds.contains($0.id) }.map {
-      sanitizeTurnItem($0, maxPayloadBytes: maxPayloadBytes)
+      sanitizeTurnItem($0, maxPayloadBytes: maxPayloadBytes, maxTextBytes: resolvedTextCap)
     }
     let retainedRequests = projection.runtimeRequests.filter { req in
       req.isPending || retainedItemIds.contains(req.id)
@@ -400,7 +463,7 @@ public actor ThreadSnapshotCache {
     }
   }
 
-  private nonisolated static func sanitizeTurnItem(_ item: TurnItem, maxPayloadBytes: Int) -> TurnItem {
+  private nonisolated static func sanitizeTurnItem(_ item: TurnItem, maxPayloadBytes: Int, maxTextBytes: Int) -> TurnItem {
     var copy = item
     copy.nativeItemRef = nil
     switch copy.content {
@@ -446,20 +509,20 @@ public actor ThreadSnapshotCache {
 
     case var .userMessage(u):
       u.context = nil
-      if u.text.utf8.count > max(maxPayloadBytes * 2, 16 * 1024) {
-        u.text = truncateUTF8(u.text, maxBytes: max(maxPayloadBytes * 2, 16 * 1024))
+      if u.text.utf8.count > maxTextBytes {
+        u.text = truncateUTF8(u.text, maxBytes: maxTextBytes)
       }
       copy.content = .userMessage(u)
 
     case var .assistantMessage(a):
-      if a.text.utf8.count > max(maxPayloadBytes * 2, 16 * 1024) {
-        a.text = truncateUTF8(a.text, maxBytes: max(maxPayloadBytes * 2, 16 * 1024))
+      if a.text.utf8.count > maxTextBytes {
+        a.text = truncateUTF8(a.text, maxBytes: maxTextBytes)
       }
       copy.content = .assistantMessage(a)
 
     case var .proposedPlan(p):
-      if p.markdown.utf8.count > max(maxPayloadBytes * 2, 16 * 1024) {
-        p.markdown = truncateUTF8(p.markdown, maxBytes: max(maxPayloadBytes * 2, 16 * 1024))
+      if p.markdown.utf8.count > maxTextBytes {
+        p.markdown = truncateUTF8(p.markdown, maxBytes: maxTextBytes)
       }
       copy.content = .proposedPlan(p)
 
@@ -497,13 +560,42 @@ public actor ThreadSnapshotCache {
 
   // MARK: - Index & Eviction
 
-  private func loadIndex() -> Index {
+  /// Returns the cached index, or `nil` if `index.json` exists on disk but
+  /// cannot currently be read (e.g. before first unlock). Never memoizes an
+  /// empty index on permission failure, and sweeps unindexed orphan files when
+  /// recovering from a missing or corrupt index.
+  private func loadIndexIfAccessible() -> Index? {
     if let index { return index }
-    let loaded = CacheFilePolicy.readIfAvailable(indexURL).flatMap {
-      try? WireCoding.decoder.decode(Index.self, from: $0)
-    } ?? Index()
-    index = loaded
-    return loaded
+    switch CacheFilePolicy.readState(indexURL) {
+    case .unavailable:
+      return nil
+    case .missing:
+      let fresh = Index()
+      sweepOrphanFiles(keeping: [])
+      index = fresh
+      return fresh
+    case let .data(data):
+      if let decoded = try? WireCoding.decoder.decode(Index.self, from: data) {
+        sweepOrphanFiles(keeping: Set(decoded.entries.values.map(\.fileName)))
+        index = decoded
+        return decoded
+      }
+      let fresh = Index()
+      sweepOrphanFiles(keeping: [])
+      index = fresh
+      return fresh
+    }
+  }
+
+  /// Removes unindexed `.json` transcript files in `directory` so orphaned
+  /// cache files cannot escape TTL, size budgets, or per-machine cleanup.
+  private func sweepOrphanFiles(keeping indexedFileNames: Set<String>) {
+    guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+    for file in files {
+      let name = file.lastPathComponent
+      guard name != "index.json", name.hasSuffix(".json"), !indexedFileNames.contains(name) else { continue }
+      try? FileManager.default.removeItem(at: file)
+    }
   }
 
   private func saveIndex(_ idx: Index) {

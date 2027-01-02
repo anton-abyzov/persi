@@ -599,6 +599,9 @@ public final class ChatSession: Identifiable {
   public internal(set) var earlierError: String?
   /// Content came from the disk cache and is not live yet. Stop and queue stay disabled.
   public var isStale = false
+  /// The live thread subscription stopped with a non-retryable failure on the
+  /// current socket and will not retry until the machine reconnects.
+  public var subscriptionHeld = false
   public var isRunning = false
   public var queuedCount = 0
   var suggestion = ComposerSuggestion()

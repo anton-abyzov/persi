@@ -30,23 +30,33 @@ enum CacheFilePolicy {
     ensureExcludedFromBackup(url)
   }
 
+  enum ReadResult {
+    case data(Data)
+    case missing
+    case unavailable
+  }
+
+  /// Distinguishes a missing cache file from a transient read/permission error
+  /// (such as pre-first-unlock) so callers never overwrite an unread index.
+  static func readState(_ url: URL) -> ReadResult {
+    do {
+      return .data(try Data(contentsOf: url))
+    } catch let error as NSError {
+      if error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+        return .missing
+      }
+      if error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+        return .missing
+      }
+      return .unavailable
+    }
+  }
+
   /// Reads a cache file, treating pre-first-unlock permission errors and missing
   /// files as clean cache misses rather than corruption.
   static func readIfAvailable(_ url: URL) -> Data? {
-    do {
-      return try Data(contentsOf: url)
-    } catch let error as NSError {
-      // Missing file or device locked before first unlock: never treat as corrupt.
-      if error.domain == NSCocoaErrorDomain,
-         error.code == NSFileReadNoSuchFileError || error.code == NSFileReadNoPermissionError {
-        return nil
-      }
-      if error.domain == NSPOSIXErrorDomain,
-         error.code == Int(ENOENT) || error.code == Int(EPERM) || error.code == Int(EACCES) {
-        return nil
-      }
-      return nil
-    }
+    if case let .data(data) = readState(url) { return data }
+    return nil
   }
 }
 
@@ -90,6 +100,10 @@ public actor FleetCache {
   /// `shells/<env>.json` file twice during cold start.
   private var decodedSnapshots: [String: ShellSnapshot] = [:]
   private var loadedSnapshotIds: Set<String> = []
+  /// Monotonic per-machine and global mutation versions to prevent an in-flight
+  /// `preload` from overwriting a newer save or restoring a removed snapshot.
+  private var snapshotVersions: [String: UInt64] = [:]
+  private var clearVersion: UInt64 = 0
 
   public init(directory: URL) {
     self.directory = directory
@@ -172,8 +186,9 @@ public actor FleetCache {
 
   /// Preloads multiple machines' cached shells concurrently off the main actor.
   public func preload(environmentIds: [String]) async -> [String: Cached] {
-    let state = load()
     let missing = environmentIds.filter { !loadedSnapshotIds.contains($0) }
+    let startClearVersion = clearVersion
+    let startVersions = Dictionary(uniqueKeysWithValues: missing.map { ($0, snapshotVersions[$0, default: 0]) })
     let dir = directory
     if !missing.isEmpty {
       let decoded = await withTaskGroup(of: (String, ShellSnapshot?).self) { group in
@@ -192,11 +207,16 @@ public actor FleetCache {
         }
         return results
       }
-      for (env, snap) in decoded {
-        loadedSnapshotIds.insert(env)
-        decodedSnapshots[env] = snap
+      if clearVersion == startClearVersion {
+        for (env, snap) in decoded {
+          guard !loadedSnapshotIds.contains(env),
+                snapshotVersions[env, default: 0] == startVersions[env] else { continue }
+          loadedSnapshotIds.insert(env)
+          decodedSnapshots[env] = snap
+        }
       }
     }
+    let state = load()
     var out: [String: Cached] = [:]
     out.reserveCapacity(environmentIds.count)
     for env in environmentIds {
@@ -217,6 +237,7 @@ public actor FleetCache {
   }
 
   public func saveSnapshot(_ snapshot: ShellSnapshot, for environmentId: String) {
+    snapshotVersions[environmentId, default: 0] &+= 1
     decodedSnapshots[environmentId] = snapshot
     loadedSnapshotIds.insert(environmentId)
     do {
@@ -228,6 +249,7 @@ public actor FleetCache {
 
   /// Removes cached shell data for one machine without modifying user state (`dismissed`, `home`).
   public func removeCachedSnapshot(for environmentId: String) {
+    snapshotVersions[environmentId, default: 0] &+= 1
     decodedSnapshots[environmentId] = nil
     loadedSnapshotIds.remove(environmentId)
     try? FileManager.default.removeItem(at: shellURL(environmentId))
@@ -241,6 +263,7 @@ public actor FleetCache {
         removeCachedSnapshot(for: env)
       }
     } else {
+      clearVersion &+= 1
       decodedSnapshots.removeAll()
       loadedSnapshotIds.removeAll()
       let shellsDir = directory.appendingPathComponent("shells", isDirectory: true)

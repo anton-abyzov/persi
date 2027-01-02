@@ -162,6 +162,11 @@ public final class LiveEngine: AppEngine {
   var lastOpenedTarget: ChatTarget?
   /// Debounced task that persists `LaunchSnapshot`.
   var launchSaveTask: Task<Void, Never>?
+  /// Machines removed in this process so an in-flight `bootstrap()` never re-adds them.
+  var removedMachineIds: Set<String> = []
+  /// Threads explicitly deleted in this process (`ThreadSnapshotCache.cacheKey`) so
+  /// closing an already-open session cannot write them back to disk.
+  var deletedThreadKeys: Set<String> = []
   let handoffJournal: HandoffJournal
   /// Names of machines known from a fleet roster, by environment id.
   var fleetNames: [String: String] = [:]
@@ -322,7 +327,10 @@ public final class LiveEngine: AppEngine {
       }
     }.value
 
-    let liveIds = Set(records.map(\.environmentId))
+    // Re-read the registry after the Keychain suspension so machines removed
+    // during bootstrap (from pre-hydrated UI or Connect sign-out) never return.
+    let currentRecords = await registry.all()
+    let liveIds = Set(currentRecords.map(\.environmentId)).subtracting(removedMachineIds)
     for env in Array(machines.keys) where !liveIds.contains(env) {
       if let stale = machines[env], !stale.connectionStarted {
         machines.removeValue(forKey: env)
@@ -333,21 +341,30 @@ public final class LiveEngine: AppEngine {
 
     for (record, credential) in resolved {
       let env = record.environmentId
+      guard liveIds.contains(env) else { continue }
       if let existing = machines[env] {
-        // Reconcile pre-hydrated entries with real credentials and start dialing
-        // immediately, before waiting for full FleetCache shell decoding.
-        guard !existing.connectionStarted else { continue }
+        // Always apply the authoritative record, permissions, and expiry even if
+        // `setActive(true)` already started dialing before bootstrap finished.
+        let alreadyStarted = existing.connectionStarted
         existing.record = record
         existing.permissions = credential?.permissions
         existing.tokenDaysLeft = credential?.daysLeft()
         existing.answered = existing.answered || !record.enabled
+        for controller in controllers.values where controller.environmentId == env {
+          refreshMeta(controller)
+        }
         if active {
           existing.connectionStarted = true
           let connection = existing.connection
           Task {
             await connection.update(record)
-            await connection.setActive(true)
+            if !alreadyStarted {
+              await connection.setActive(true)
+            }
           }
+        } else if alreadyStarted {
+          let connection = existing.connection
+          Task { await connection.update(record) }
         }
       } else {
         addMachine(record, credential: credential)

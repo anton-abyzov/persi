@@ -230,7 +230,7 @@ struct ThreadSnapshotCacheTests {
     defer { try? FileManager.default.removeItem(at: dir) }
 
     let cache = ThreadSnapshotCache(fleetDirectory: dir)
-    let genBeforeWipe = await cache.currentGeneration()
+    let genBeforeWipe = cache.currentGeneration()
     await cache.clearAll()
 
     let staleSnap = CachedThreadSnapshot(
@@ -247,7 +247,7 @@ struct ThreadSnapshotCacheTests {
     #expect(await cache.count() == 0)
 
     // A fresh write after clearAll() succeeds.
-    let freshGen = await cache.currentGeneration()
+    let freshGen = cache.currentGeneration()
     #expect(await cache.save(staleSnap, expectedGeneration: freshGen) == true)
     #expect(await cache.count() == 1)
   }
@@ -312,9 +312,93 @@ struct ThreadSnapshotCacheTests {
     #expect((loaded?.lastThread?.projection.visibleTurnItems.count ?? 0) > 0)
 
     // Generation guard on LaunchSnapshotStore
-    let genBefore = await store.currentGeneration()
+    let genBefore = store.currentGeneration()
     await store.clear()
     #expect(LaunchSnapshotStore.readSync(from: dir) == nil)
     #expect(await store.save(launch, expectedGeneration: genBefore) == false)
+  }
+
+  @Test func launchSnapshotRetainsSingleVeryLongReplyForFrame0() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let longText = String(repeating: "A", count: 20_000)
+    var proj = try makeProjection(threadId: "t-long", itemCount: 1)
+    if !proj.messages.isEmpty { proj.messages[0].text = longText }
+    if !proj.turnItems.isEmpty {
+      proj.turnItems[0].content = .assistantMessage(TurnItem.AssistantMessage(messageId: proj.messages.first?.id ?? "msg-1", text: longText))
+    }
+    if !proj.visibleTurnItems.isEmpty {
+      proj.visibleTurnItems[0].item.content = .assistantMessage(TurnItem.AssistantMessage(messageId: proj.messages.first?.id ?? "msg-1", text: longText))
+    }
+    let cachedThread = CachedThreadSnapshot(
+      environmentId: "env-1",
+      threadId: "t-long",
+      cachedAt: now,
+      title: "Long reply",
+      subtitle: "Project · M4",
+      machineLabel: "M4",
+      projection: proj
+    )
+    let store = LaunchSnapshotStore(fleetDirectory: dir, now: { now })
+    let launch = LaunchSnapshot(
+      savedAt: now,
+      home: ["env-1"],
+      lastTarget: .thread(ThreadRef(environmentId: "env-1", threadId: "t-long")),
+      lastThread: cachedThread
+    )
+    #expect(await store.save(launch) == true)
+
+    let loaded = LaunchSnapshotStore.readSync(from: dir, now: now)
+    #expect(loaded != nil)
+    #expect(loaded?.lastThread != nil)
+    #expect(loaded?.lastThread?.projection.visibleTurnItems.count == 1)
+  }
+
+  @Test func unreadableIndexDoesNotOrphanExistingThreads() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let cache1 = ThreadSnapshotCache(fleetDirectory: dir)
+    let snapA = CachedThreadSnapshot(
+      environmentId: "env-1",
+      threadId: "t-a",
+      cachedAt: Date(),
+      title: "A",
+      subtitle: "S",
+      machineLabel: "M4",
+      projection: try makeProjection(threadId: "t-a", itemCount: 2)
+    )
+    #expect(await cache1.save(snapA) == true)
+
+    // Simulate pre-first-unlock unreadable index.json on a fresh process.
+    let indexURL = dir.appendingPathComponent("threads/index.json")
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: indexURL.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: indexURL.path) }
+
+    let cache2 = ThreadSnapshotCache(fleetDirectory: dir)
+    #expect(await cache2.load(environmentId: "env-1", threadId: "t-a") == nil)
+    let snapB = CachedThreadSnapshot(
+      environmentId: "env-1",
+      threadId: "t-b",
+      cachedAt: Date(),
+      title: "B",
+      subtitle: "S",
+      machineLabel: "M4",
+      projection: try makeProjection(threadId: "t-b", itemCount: 2)
+    )
+    // Must refuse to overwrite unread index.json.
+    #expect(await cache2.save(snapB) == false)
+
+    // Restore readability: thread A must still be indexed and cleanly removable.
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: indexURL.path)
+    #expect(await cache2.load(environmentId: "env-1", threadId: "t-a") != nil)
+    await cache2.removeAll(for: "env-1")
+    let remaining = try FileManager.default.contentsOfDirectory(
+      at: dir.appendingPathComponent("threads"),
+      includingPropertiesForKeys: nil
+    ).filter { $0.lastPathComponent != "index.json" }
+    #expect(remaining.isEmpty)
   }
 }

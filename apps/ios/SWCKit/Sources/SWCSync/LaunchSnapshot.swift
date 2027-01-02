@@ -133,10 +133,14 @@ public struct LaunchSnapshot: Codable, Hashable, Sendable {
 public actor LaunchSnapshotStore {
   static let log = Logger(subsystem: "com.specwithcode.ios", category: "launch-cache")
 
+  private struct GenerationState: Sendable {
+    var generation: UInt64 = 0
+    var wipedGeneration: UInt64 = 0
+  }
+
   public let fleetDirectory: URL
   private let now: @Sendable () -> Date
-  private var generation: UInt64 = 0
-  private var wipedGeneration: UInt64 = 0
+  private let generationState = OSAllocatedUnfairLock(initialState: GenerationState())
 
   public init(
     fleetDirectory: URL,
@@ -166,11 +170,27 @@ public actor LaunchSnapshotStore {
     return snapshot
   }
 
-  public func currentGeneration() -> UInt64 { generation }
+  public nonisolated func currentGeneration() -> UInt64 {
+    generationState.withLock { $0.generation }
+  }
+
+  /// Synchronously advances the wipe barrier so any in-flight save captured
+  /// before a removal or sign-out is dropped even before `clear()` executes.
+  @discardableResult
+  public nonisolated func markCleared() -> UInt64 {
+    generationState.withLock { state in
+      state.generation &+= 1
+      state.wipedGeneration = state.generation
+      return state.generation
+    }
+  }
 
   @discardableResult
   public func save(_ snapshot: LaunchSnapshot, expectedGeneration: UInt64? = nil) -> Bool {
-    if let expected = expectedGeneration, expected < wipedGeneration { return false }
+    if let expected = expectedGeneration {
+      let wiped = generationState.withLock { $0.wipedGeneration }
+      if expected < wiped { return false }
+    }
     guard let data = LaunchSnapshot.trimToBudget(snapshot) else { return false }
     do {
       try CacheFilePolicy.writeProtected(data, to: Self.fileURL(in: fleetDirectory), cacheRoot: fleetDirectory)
@@ -182,9 +202,11 @@ public actor LaunchSnapshotStore {
   }
 
   /// Removes `launch.json` and advances the wipe barrier so any in-flight save is dropped.
-  public func clear() {
-    generation &+= 1
-    wipedGeneration = generation
+  /// Pass `alreadyMarkedGeneration` when the caller synchronously called `markCleared()`.
+  public func clear(alreadyMarkedGeneration: UInt64? = nil) {
+    if alreadyMarkedGeneration == nil {
+      _ = markCleared()
+    }
     try? FileManager.default.removeItem(at: Self.fileURL(in: fleetDirectory))
   }
 }

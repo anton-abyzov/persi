@@ -317,6 +317,170 @@ struct StartupHydrationTests {
     #expect(unstartedSession.loadError == nil)
     #expect(!sawCoordinatorStart.isSet)
   }
+
+  @Test func removingMachineThenClosingAndBackgroundingNeverWritesBackToDisk() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let registry = MachineRegistry(fileURL: dir.appendingPathComponent("machines.json"))
+    let route = try #require(MachineRoute(httpBase: "http://192.168.1.20:8319"))
+    try await registry.upsert(MachineRecord(environmentId: env, label: "M4", routes: [route]))
+    let creds = InMemoryCredentialStore([
+      CredentialKey(environmentId: env, issuer: "http://192.168.1.20:8319"): MachineCredential(
+        token: "tok",
+        expiresAt: Date().addingTimeInterval(30 * 86_400),
+        permissions: ["orchestration:read", "orchestration:operate"]
+      ),
+    ])
+
+    let fleetDir = dir.appendingPathComponent("Fleet")
+    let fleetCache = FleetCache(directory: fleetDir)
+    let threadCache = ThreadSnapshotCache(fleetDirectory: fleetDir)
+    let launchStore = LaunchSnapshotStore(fleetDirectory: fleetDir)
+
+    let machine = FakeMachine()
+    let proj = try #require(TestData.threadState().projection)
+
+    let engine = LiveEngine(
+      registry: registry,
+      credentials: creds,
+      http: MachineHTTP(transport: machine.http()),
+      connector: FakeConnector(machine),
+      options: LiveEngine.Options(monitorsNetwork: false),
+      fleetCache: fleetCache,
+      threadCache: threadCache,
+      launchStore: launchStore
+    )
+    let model = AppModel(engine: engine)
+    defer { engine.setActive(false) }
+
+    let target = ChatTarget.thread(ThreadRef(environmentId: env, threadId: proj.thread.id))
+    let session = model.session(for: target)
+    engine.open(session)
+
+    // Wait for live synchronization and initial cache write.
+    let syncDeadline = ContinuousClock.now + .seconds(3)
+    while ContinuousClock.now < syncDeadline {
+      let count = await threadCache.count()
+      if session.isLoaded && !session.isStale && count == 1 { break }
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(!session.isStale)
+    #expect(await threadCache.count() == 1)
+
+    // Remove machine while the synchronized session is still open, then close and background.
+    engine.removeMachine(id: env)
+    engine.close(session)
+    engine.setActive(false)
+
+    // Wait long enough for any queued Tasks to settle; nothing may be written back.
+    try? await Task.sleep(for: .milliseconds(150))
+    #expect(model.machines.isEmpty)
+    #expect(await threadCache.count() == 0)
+    #expect(await threadCache.load(environmentId: env, threadId: proj.thread.id) == nil)
+    #expect(LaunchSnapshotStore.readSync(from: fleetDir) == nil)
+  }
+
+  @Test func foregroundingBeforeBootstrapStillAppliesReadOnlyPermissions() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let registry = MachineRegistry(fileURL: dir.appendingPathComponent("machines.json"))
+    let route = try #require(MachineRoute(httpBase: "http://192.168.1.20:8319"))
+    try await registry.upsert(MachineRecord(environmentId: env, label: "M4", routes: [route]))
+    let creds = InMemoryCredentialStore([
+      CredentialKey(environmentId: env, issuer: "http://192.168.1.20:8319"): MachineCredential(
+        token: "tok",
+        expiresAt: Date().addingTimeInterval(30 * 86_400),
+        permissions: ["orchestration:read"]
+      ),
+    ])
+
+    let fleetDir = dir.appendingPathComponent("Fleet")
+    let fleetCache = FleetCache(directory: fleetDir)
+    let launchStore = LaunchSnapshotStore(fleetDirectory: fleetDir)
+    #expect(await launchStore.save(LaunchSnapshot(
+      savedAt: Date(),
+      home: [env],
+      labels: [env: "M4"],
+      shells: [env: try TestData.shell()]
+    )))
+
+    let machine = FakeMachine()
+    let proj = try #require(TestData.threadState().projection)
+
+    let engine = LiveEngine(
+      registry: registry,
+      credentials: creds,
+      http: MachineHTTP(transport: machine.http()),
+      connector: FakeConnector(machine),
+      options: LiveEngine.Options(monitorsNetwork: false),
+      fleetCache: fleetCache,
+      launchStore: launchStore
+    )
+    let model = AppModel(engine: engine)
+    defer { engine.setActive(false) }
+
+    // Simulate scenePhase `.active` winning the race before `bootstrap()` finishes.
+    engine.setActive(true)
+    let session = model.session(for: .thread(ThreadRef(environmentId: env, threadId: proj.thread.id)))
+    engine.open(session)
+
+    let deadline = ContinuousClock.now + .seconds(3)
+    while ContinuousClock.now < deadline {
+      if session.machineOnline && session.sendBlockedReason == LiveEngine.readOnlyReason { break }
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(session.machineOnline)
+    #expect(session.sendBlockedReason == LiveEngine.readOnlyReason)
+  }
+
+  @Test func removingMachineDuringBootstrapDoesNotReappear() async throws {
+    let dir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let registry = MachineRegistry(fileURL: dir.appendingPathComponent("machines.json"))
+    let route = try #require(MachineRoute(httpBase: "http://192.168.1.20:8319"))
+    try await registry.upsert(MachineRecord(environmentId: env, label: "M4", routes: [route]))
+    let creds = InMemoryCredentialStore([
+      CredentialKey(environmentId: env, issuer: "http://192.168.1.20:8319"): MachineCredential(
+        token: "tok",
+        expiresAt: Date().addingTimeInterval(30 * 86_400),
+        permissions: ["orchestration:read", "orchestration:operate"]
+      ),
+    ])
+
+    let fleetDir = dir.appendingPathComponent("Fleet")
+    let fleetCache = FleetCache(directory: fleetDir)
+    let launchStore = LaunchSnapshotStore(fleetDirectory: fleetDir)
+    #expect(await launchStore.save(LaunchSnapshot(
+      savedAt: Date(),
+      home: [env],
+      labels: [env: "M4"],
+      shells: [env: try TestData.shell()]
+    )))
+
+    let machine = FakeMachine()
+    let engine = LiveEngine(
+      registry: registry,
+      credentials: creds,
+      http: MachineHTTP(transport: machine.http()),
+      connector: FakeConnector(machine),
+      options: LiveEngine.Options(monitorsNetwork: false),
+      fleetCache: fleetCache,
+      launchStore: launchStore
+    )
+    let model = AppModel(engine: engine)
+    defer { engine.setActive(false) }
+
+    #expect(model.machines.count == 1)
+    engine.removeMachine(id: env)
+    #expect(model.machines.isEmpty)
+
+    // Allow bootstrap (Keychain + preload) to complete; removed machine must stay gone.
+    try? await Task.sleep(for: .milliseconds(250))
+    #expect(model.machines.isEmpty)
+  }
 }
 
 private final class LockedFlag: @unchecked Sendable {
