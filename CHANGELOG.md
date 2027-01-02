@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: project settings show auto-continue as on when it is on.** **Auto-continue this project's threads when limits reset** looked off although **Auto-resume limited threads** in **Settings > Projects > Threads**, on unless you turn it off, already continues every project's threads. The box is now ticked and locked while that setting is on, and says where to change it. How threads continue has not changed.
+
 - **Fixed: the ElevenLabs key you enter on iPhone goes to the computer shown.** With Persi linked across several computers, **Settings > Voice > ElevenLabs voice for replies** named one computer but could read and save the key and voice on another one of yours, the one live talk was using. It now always uses the computer it names, which is the one that speaks the replies. If replies still use the phone's own voice, open this setting and check that the key is saved there.
 
 - **Fixed: signing in on iPhone no longer ends at once.** When a computer's connection was refused because nobody was signed in, and you signed in at the same moment, the late refusal could mark your new sign-in as ended. A refusal from before a sign-in is now ignored.

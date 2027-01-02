@@ -1395,6 +1395,27 @@ it("preserves an edited instruction and recovery choice when closing is canceled
   );
 });
 
+it("locks auto-continue on while the machine setting covers it, and never stores that", async () => {
+  const box = () =>
+    [...container.querySelectorAll("label")]
+      .find((label) => label.textContent?.startsWith("Auto-continue this project's threads"))!
+      .querySelector<HTMLInputElement>("input")!;
+  state.hostSettings = { ...DEFAULT_SERVER_SETTINGS, autoResumeLimitedThreads: true };
+  await render("general", true, { kind: "code", autoResume: false });
+  expect([box().checked, box().disabled]).toEqual([true, true]);
+  expect(document.getElementById(box().getAttribute("aria-describedby")!)).not.toBeNull();
+  await setLabel("Goal", "Ship the film.");
+  await click("Save changes");
+  expect(state.update.mock.calls[0]![0].input.workspaceSettings).toMatchObject({
+    goal: "Ship the film.",
+    autoResume: false,
+  });
+  // The machine setting can be turned off while the window is open.
+  state.hostSettings = { ...DEFAULT_SERVER_SETTINGS, autoResumeLimitedThreads: false };
+  await render("general", true, { kind: "code", autoResume: false });
+  expect([box().checked, box().disabled]).toEqual([false, false]);
+});
+
 it.each([
   ["Pause", "paused"],
   ["Archive", "archived"],
