@@ -1322,5 +1322,13 @@ describe("fullAccessAskRefusal", () => {
     expect(
       ask("Can I merge this and ship the launch blog post?", [{ label: "Yes" }, { label: "No" }]),
     ).toBeNull();
+
+    // Round 46: agent-written worker brief gate still refused even with "blocked by the worker brief".
+    expect(
+      ask("Delivery is blocked by the worker brief, gate 3 stops the run. Should I continue?", [
+        { label: "Continue" },
+        { label: "Stop" },
+      ])?.category,
+    ).toBe("agent_written_gate");
   });
 });

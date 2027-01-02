@@ -1029,3 +1029,182 @@ describe("decideUnfinishedWorkContinuation (review round 45)", () => {
     }
   });
 });
+
+describe("decideUnfinishedWorkContinuation (review round 46)", () => {
+  const threeTaskIncrement = (): ThreadIncrementProgress => ({
+    ...twoTaskIncrement("done", "planned"),
+    tasks: [
+      ...twoTaskIncrement("done", "planned").tasks,
+      {
+        id: "T-03",
+        title: "Third task",
+        status: "planned",
+        criteria: [],
+        note: null,
+        leased: false,
+        changedAt: "2027-01-01T10:03:00.000Z",
+      },
+    ],
+  });
+
+  it("keeps typed Stop and Stop button active across small requests mentioning the increment", () => {
+    const smallRequests = [
+      "Record what you did in the increment",
+      "Update the increment spec with the new AC",
+      "Close increment 2143 as is",
+    ];
+    for (const followup of smallRequests) {
+      // Typed Stop
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+            { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+          ],
+          messages: [
+            personMsg("msg-1", "Finish increment 2143-prevent-stops.", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", "Stop.", "2027-01-01T10:05:00.000Z"),
+            personMsg("msg-3", followup, "2027-01-01T10:10:00.000Z"),
+          ],
+          subagents: [],
+          increment: threeTaskIncrement(),
+          completedRunId: "run-3",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Done as requested.",
+          defersToParent: false,
+        }),
+        `typed Stop -> ${followup}`,
+      ).toBeNull();
+
+      // Stop button
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "cancelled", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Finish increment 2143-prevent-stops.", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", followup, "2027-01-01T10:10:00.000Z"),
+          ],
+          allTurnItems: [
+            {
+              runId: "run-1",
+              type: "run_interrupt_request",
+              startedAt: "2027-01-01T10:05:00.000Z",
+              cause: "user_stop",
+            },
+          ],
+          subagents: [],
+          increment: threeTaskIncrement(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Done as requested.",
+          defersToParent: false,
+        }),
+        `Stop button -> ${followup}`,
+      ).toBeNull();
+    }
+
+    // Explicit implement/finish directive targeting the increment still clears Stop.
+    const restarted = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+      ],
+      messages: [
+        personMsg("msg-1", "Finish increment 2143-prevent-stops.", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "Stop.", "2027-01-01T10:05:00.000Z"),
+        personMsg("msg-3", "Implement increment 2143.", "2027-01-01T10:10:00.000Z"),
+      ],
+      subagents: [],
+      increment: threeTaskIncrement(),
+      completedRunId: "run-3",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Resumed work on 2143.",
+      defersToParent: false,
+    });
+    expect(restarted?.kind).toBe("increment");
+  });
+
+  it("blocks increment continuation when the user closes or merges as-is or moves the rest out of scope", () => {
+    const closeFollowups = [
+      "Close increment 2143 with what we have done",
+      "Close increment 2143. The rest moves to 2150.",
+      "Close increment 2143 as is, T-02 and T-03 are no longer in scope",
+      "Merge the PR as it is",
+      "T-02 and T-03 are no longer in scope.",
+    ];
+    for (const followup of closeFollowups) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Finish increment 2143-prevent-stops.", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", followup, "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          increment: threeTaskIncrement(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Closed as requested.",
+          defersToParent: false,
+        }),
+        followup,
+      ).toBeNull();
+    }
+  });
+
+  it("allows ordinary brief constraints (spend guard, report-blockers, small diff) after a whole-increment assignment", () => {
+    const briefs = [
+      "Finish increment 2143-prevent-stops. Ask me before any spend.",
+      "Finish increment 2143-prevent-stops. Only report blockers.",
+      "Finish increment 2143-prevent-stops. Keep the diff small, nothing else.",
+    ];
+    for (const brief of briefs) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", brief, "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: threeTaskIncrement(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done.",
+        defersToParent: false,
+      });
+      expect(decision?.kind, brief).toBe("increment");
+    }
+  });
+
+  it("collapses long opaque tokens in assistant replies without stalling", () => {
+    const longTokenReply = `Completed T-01. Artifact digest: ${"ab-".repeat(22000)} done.`;
+    const decision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z")],
+      subagents: [],
+      increment: threeTaskIncrement(),
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: longTokenReply,
+      defersToParent: false,
+    });
+    expect(decision?.kind).toBe("increment");
+  });
+});

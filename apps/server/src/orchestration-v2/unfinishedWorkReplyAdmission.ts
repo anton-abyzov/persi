@@ -112,8 +112,11 @@ export interface UnfinishedWorkAdmission {
   readonly preservesPublicationHold: boolean;
 }
 
+const LONG_OPAQUE_REPLY_TOKEN = /[A-Za-z0-9+/=_-]{256,}/gu;
+
 export function stripNonProseForAdmission(text: string): string {
-  return normalizeApostrophes(text)
+  const bounded = text.length > 512 ? text.replace(LONG_OPAQUE_REPLY_TOKEN, "__blob__") : text;
+  return normalizeApostrophes(bounded)
     .replaceAll(FENCED_CODE_BLOCK, " ")
     .replace(RECOMMENDED_FOLLOWUPS_SECTION, "")
     .replaceAll(BLOCKQUOTE_LINE, "")

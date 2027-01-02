@@ -240,6 +240,7 @@ const MID_MESSAGE_STOP_OR_SCOPE_LIMIT = new RegExp(
     "\\s+(?:first|next|current)\\s+(?:task|step))\\b(?!\\s+(?:is|are|was|were|has|have|had|needs?|requires?|uses?|touches?|changes?|modifies?|adds?|affects?|depends?|includes?|contains?|involves?|calls?|runs?|breaks?|fails?|passes?|can|will|should|must|may|might|could|would)\\b))|(?:just|only)\\s+(?:write|draft|make|update|show|outline)\\s+(?:the\\s+)?plan\\b|(?:research|analysis|investigation|read|review|audit|plan|planning|design|spec)\\s+only(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:please|pls|plz|for\\s+(?",
     ":now|today|tonight)|no\\s+(?:code|edits|changes)|and\\s+(?:stop|pause|wait|report))\\b))|(?:just|only)\\s+(?:investigate|diagnose|research|inspect|check|read|explain|summarize|summarise|answer|report|audit|review|analyze|analyse|look\\s+(?:at|into))\\b(?!\\s+(?:the\\s+)?(?:(?:relevant|necessary|needed|related|affected|modified|changed|targeted|specific)\\s+)?(?:files?|code|docs?|logs?|tests?|sections?|parts?|lines?|modules?|what)\\s+(?:you|that\\s+you|we|that\\s+we)\\s+(?:need|actually\\s+need|have\\s+to|must|",
     "are\\s+(?:editing|changing|touching|modifying)|touched|changed)\\b|\\s+(?:relevant|necessary|needed)\\s+(?:files?|docs?|logs?|tests?|sections?|parts?)\\b)(?![^.!?;?\\n]{0,60}\\band\\s+(?:then\\s+)?(?:fix|implement|build|finish|complete|patch|edit|update|change|ship|merge)\\b)|(?<!\\b(?:do\\s+not|don't|never|no\\s+need\\s+to|(?:do\\s+not|don't)\\s+need\\s+to)\\s+(?:wait|pause|stop)\\s+)for\\s+my\\s+review\\s+before\\b))",
+    "|\\b(?:(?:close|complete|finish|wrap\\s+up|merge|ship|land|publish|release)\\b[^.!?\n]{0,60}\\b(?:as[- ]is|as\\s+it\\s+is|as\\s+they\\s+are|with\\s+(?:only\\s+)?what(?:'s|\\s+is|\\s+we(?:'ve|\\s+have)?|\\s+you(?:'ve|\\s+have)?)\\s+(?:already\\s+)?(?:done|built|finished|completed|ready|implemented|here|there)|with\\s+(?:the\\s+)?current\\s+(?:state|progress|changes|work)|without\\s+(?:the\\s+rest|remaining\\s+(?:tasks?|work)|t-\\d+|task\\s+\\d+))|(?:the\\s+rest|remaining\\s+(?:tasks?|work|items?)|other\\s+(?:tasks?|work|items?))\\s+(?:(?:moves?|moving|moved|goes?|going|shifts?|shifting|belongs?|(?:is|are)\\s+(?:moving|moved|deferred|pushed)|will\\s+(?:move|go|be\\s+(?:done|handled|tracked)))\\s+(?:to|into|in)|(?:is|are)\\s+(?:no\\s+longer\\s+in\\s+scope|out\\s+of\\s+scope|dropped|cut|descoped)))\\b",
   ].join(""),
   "iu",
 );
@@ -394,7 +395,7 @@ const EXCLUDED_TASK_PATTERNS: ReadonlyArray<RegExp> = [
     "giu",
   ),
   new RegExp(
-    `(${TASK_LIST_PATTERN})\\s+(?:is|are|remains?)\\s+(?:currently\\s+|still\\s+)?(?:on\\s+hold|paused|held|deferred|postponed|shelved|parked|blocked|skipped|frozen|out\\s+of\\s+scope|not\\s+(?:yet\\s+)?(?:approved|ready|in\\s+scope|started|part\\s+of\\s+this))\\b`,
+    `(${TASK_LIST_PATTERN})\\s+(?:is|are|remains?)\\s+(?:currently\\s+|still\\s+)?(?:on\\s+hold|paused|held|deferred|postponed|shelved|parked|blocked|skipped|frozen|out\\s+of\\s+scope|no\\s+longer\\s+(?:in\\s+scope|needed|required|wanted|part\\s+of\\s+this)|descoped|dropped|cut\\s+from\\s+(?:scope|this|the\\s+increment)|(?:moved|moving)\\s+to\\b|not\\s+(?:yet\\s+)?(?:approved|ready|in\\s+scope|started|part\\s+of\\s+this))\\b`,
     "giu",
   ),
   new RegExp(
@@ -680,7 +681,7 @@ function stripFinishLineThenStop(text: string): string {
 }
 
 const SCOPED_CONSTRAINT_AFTER_INCREMENT =
-  /(?:^|[.!?;—–-]\s*)(?:please\s+)?(?:(?:do\s+not|don't|never)\s+(?:change|edit|modify|touch)\s+anything\s+else(?=\s*(?:$|[.!?;—–-](?=$|\s|["')\]])))|(?:just|only)\s+(?:check|inspect|review|read|verify|test|audit|look\s+(?:at|into))\s+(?:the\s+|this\s+|that\s+|those\s+|these\s+)?[^.!?;—–\n]+|(?:review|check|inspect|audit|test|verify)\s+only\s+(?:the\s+|this\s+|that\s+|those\s+|these\s+)?[^.!?;—–\n]+|(?:ask\s+me|check\s+(?:in\s+)?with\s+me|confirm\s+with\s+me|get\s+my\s+(?:ok|okay|approval|sign[- ]?off))\s+before\s+(?:any\s+|making\s+any\s+|running\s+any\s+|touching\s+|doing\s+any\s+)?(?:payments?|billing|charges?|spending|new\s+spend|migrations?|data\s+migrations?|schema\s+migrations?|auth(?:entication|orization)?(?:\s+changes?)?|delet(?:ing|ion)|dropping|cloud\s+(?:deletions?|shutdowns?|changes?)|public\s+(?:posts?|releases?))[^.!?;—–\n]*)/giu;
+  /(?:^|[.!?;—–-]\s*)(?:please\s+)?(?:(?:do\s+not|don't|never)\s+(?:change|edit|modify|touch)\s+anything\s+else(?=\s*(?:$|[.!?;—–-](?=$|\s|["')\]])))|(?:keep\s+(?:the\s+|your\s+)?(?:diff|diffs|changes?|patch|pr|edits?|scope|footprint)\s+(?:small|minimal|tight|focused|clean|narrow|scoped)|(?:minimal|small|focused|tight)\s+(?:diff|changes?|patch))(?:\s*(?:,|and)\s*(?:nothing\s+else|(?:do\s+not|don't)\s+(?:refactor|touch|change|edit)\s+(?:unrelated|anything\s+else)[^.!?;—–\n]*))?(?=\s*(?:$|[.!?;—–-](?=$|\s|["')\]])))|(?:just|only)\s+(?:report|mention|flag|surface|list|share|notify(?:\s+me)?(?:\s+(?:of|about))?|ping\s+me\s+(?:on|about|for|if))\s+(?:(?:real|genuine|actual|hard|remaining|open|unblocked)\s+)?(?:blockers?|errors?|failures?|issues?|risks?|breaking\s+changes?|exceptions?|regressions?|warnings?|problems?|what\s+(?:failed|broke|is\s+blocked)|when\s+(?:blocked|stuck|done|finished|something\s+fails))[^.!?;—–\n]*|(?:just|only)\s+(?:check|inspect|review|read|verify|test|audit|look\s+(?:at|into))\s+(?:the\s+|this\s+|that\s+|those\s+|these\s+)?[^.!?;—–\n]+|(?:review|check|inspect|audit|test|verify)\s+only\s+(?:the\s+|this\s+|that\s+|those\s+|these\s+)?[^.!?;—–\n]+|(?:ask\s+me|check\s+(?:in\s+)?with\s+me|confirm\s+with\s+me|get\s+my\s+(?:ok|okay|approval|sign[- ]?off))\s+before\s+(?:any\s+|making\s+any\s+|running\s+any\s+|touching\s+|doing\s+any\s+)?(?:payments?|billing|charges?|(?:new\s+)?spend(?:ing)?|costs?|purchases?|paid\s+(?:calls?|apis?|services?|plans?|upgrades?)|migrations?|data\s+migrations?|schema\s+migrations?|auth(?:entication|orization)?(?:\s+changes?)?|delet(?:ing|ion)|dropping|cloud\s+(?:deletions?|shutdowns?|changes?)|public\s+(?:posts?|releases?))[^.!?;—–\n]*)/giu;
 
 const CONSTRAINT_DISQUALIFYING_STOP =
   /\b(?:stop|pause|halt|cancel|abort|wait|before\s+(?:the\s+next|continuing|proceeding|moving\s+on|you)|after\s+(?:each|every|t-\d+|task\s+\d+)|between\s+(?:tasks?|steps?|phases?)|approval|no\s+(?:code\s+)?(?:changes|edits|modifications))\b/iu;
@@ -1256,6 +1257,36 @@ export function messageTextTargetsIncrementOrTasks(
     if (boundNum !== null && new RegExp(`\\b${boundNum}\\b`, "iu").test(text)) return true;
   }
   return false;
+}
+
+const INCREMENT_IMPLEMENTATION_DIRECTIVE =
+  /(?:^|[.!?;—–-]\s*)(?:(?:ok(?:ay)?|alright|all\s+right|great|cool|understood|noted|sure|yes|yeah|yep|actually|now|next|then|and|also|plus)[\s,!.:—–-]+)*(?:(?:can\s+you|could\s+you|would\s+you|will\s+you|please|just|go\s+ahead\s+and|let's|lets|use\s+)\s*)*(?:(?:implement|finish|complete|build|deliver|execute|carry\s+out|tackle|work\s+(?:on|through)|push\s+through|pick\s+up|take\s+over|own|do|ship|run|реализуй(?:те)?|выполни(?:те)?|закончи(?:те)?|заверши(?:те)?|сделай(?:те)?)\s+(?:(?:the\s+(?:whole\s+|full\s+|entire\s+|remaining\s+)?|this\s+|that\s+)?(?:increment(?:\s+#?\d{4,}[a-z]?(?:-[a-z0-9-]+)?)?(?!\s+(?:spec|plan|doc|docs|readme|notes?|report|summary|status|audit|review)\b)|инкремент(?:\s+#?\d{4,}[a-z]?)?)|(?:the\s+)?(?:remaining|rest\s+of\s+the)\s+(?:increment|tasks?|work)\b)|\/sw-(?:do|auto|team-lead)\b|(?:your|this\s+thread's)\s+(?:job|task|assignment|goal)\s+is\s+(?:the\s+|this\s+)?increment\b|(?:we|i)\s+(?:need|want)\s+(?:the\s+|this\s+)?increment(?:\s+#?\d{4,}[a-z]?(?:-[a-z0-9-]+)?)?\s+(?:finished|completed|implemented|built|fixed|shipped|merged|delivered|done)\b)/iu;
+
+export function isIncrementImplementationDirectiveText(
+  raw: string,
+  incrementId?: string | undefined,
+  options?: { readonly skipStopCheck?: boolean | undefined },
+): boolean {
+  const text = normalizePolicyText(raw);
+  if (text.length === 0) return false;
+  if (options?.skipStopCheck !== true && isStopOrPauseText(text)) return false;
+  if (isLimitedNonIncrementDirectiveText(text) || isReadOnlyOrReviewRequestText(text)) return false;
+  if (messageTextNamesDifferentIncrement(text, incrementId)) return false;
+  if (extractAssignedIncrementTaskKeys(text).size > 0) return true;
+  const pubStripped = stripPublicationHoldClauses(text);
+  if (pubStripped.hasPublicationHold && pubStripped.text.length === 0) return false;
+  const cleaned = stripFinishLineThenStop(pubStripped.hasPublicationHold ? pubStripped.text : text);
+  if (
+    !splitDirectiveClauses(cleaned).some(
+      (clause) => INCREMENT_IMPLEMENTATION_DIRECTIVE.test(clause) && isAffirmativeClause(clause),
+    )
+  ) {
+    return false;
+  }
+  return (
+    messageTextTargetsIncrementOrTasks(text, incrementId) ||
+    /\/sw-(?:do|auto|team-lead)\b/iu.test(text)
+  );
 }
 
 const NEGATED_STOP_WORD_PHRASE =

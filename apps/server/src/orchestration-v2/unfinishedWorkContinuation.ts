@@ -62,6 +62,7 @@ import {
   isPureAcknowledgmentText,
   isReadOnlyLimitText,
   isSideQuestionText,
+  isIncrementImplementationDirectiveText,
   isInformationalNoteFollowupText,
   isSteeringFollowupText,
   isStopOrPauseText,
@@ -221,7 +222,7 @@ function resolveActiveStopOrScopeLimit(
         return state;
       }
     }
-    if (messageTargetsIncrementOrTasks(message, incrementId)) {
+    if (isIncrementImplementationDirectiveText(nextText, incrementId, { skipStopCheck: true })) {
       return null;
     }
     // An unrelated new work assignment after a Stop/limit allows its own turn
@@ -453,7 +454,10 @@ function resolveIncrementTaskScope(
         unclassifiedTaskScope = true;
         continue;
       }
-      if (isNewWork) {
+      if (
+        isNewWork &&
+        isIncrementImplementationDirectiveText(text, incrementId, { skipStopCheck: true })
+      ) {
         assigned = null;
         excluded = new Set(excludedKeys);
         unclassifiedTaskScope = false;
@@ -611,7 +615,9 @@ function resolvePersonStopButtonState(
         !namesDifferentIncrement &&
         (isExplicitResumeOrWidenDirective(message, memo) ||
           (isNewWorkAssignmentDirective(message, memo) &&
-            messageTargetsIncrementOrTasks(message, incrementId)))
+            isIncrementImplementationDirectiveText(message.text ?? "", incrementId, {
+              skipStopCheck: true,
+            })))
       ) {
         clearedForIncrement = true;
         clearedForNewWork = true;
