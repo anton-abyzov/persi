@@ -256,10 +256,12 @@ jobs:
             apps/android/app/build/outputs/androidTest-results/
             apps/android/app/build/reports/androidTests/
           if-no-files-found: ignore
+          # A second attempt replaces the first one's results.
+          overwrite: true
           retention-days: 14
 
-  # The check's name from before the split. It reads the parts' own results, so a test that no part
-  # ran fails here, and so does a part that ended without results.
+  # The check's name from before the split. It needs every part to pass, on both Android versions, and
+  # then compares the parts' own results with the sources, so a test that no part ran fails here.
   smoke-result:
     name: Smoke test on emulator (API ${{ matrix.api-level }})
     needs: smoke
@@ -271,6 +273,13 @@ jobs:
       matrix:
         api-level: [34, 35]
     steps:
+      - name: Every part passed
+        if: needs.smoke.result != 'success'
+        working-directory: .
+        run: |
+          echo "::error::An emulator part failed, was cancelled or did not run."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

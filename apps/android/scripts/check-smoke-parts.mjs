@@ -54,6 +54,9 @@ export function problems(expected, results) {
   return [
     ...(expected.length === 0 ? ["no tests found in the sources"] : []),
     ...expected.filter((test) => !runs.has(test)).map((test) => `did not run: ${test}`),
+    ...[...runs.keys()]
+      .filter((test) => !expected.includes(test))
+      .map((test) => `not found in the sources: ${test}`),
     ...[...runs]
       .filter(([, count]) => count > 1)
       .map(([test, count]) => `ran ${count} times: ${test}`),

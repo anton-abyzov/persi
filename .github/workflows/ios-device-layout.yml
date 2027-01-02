@@ -92,6 +92,7 @@ jobs:
           path: apps/ios/build/DerivedData/Build/test-build.tar
           compression-level: 1
           if-no-files-found: error
+          overwrite: true
           retention-days: 3
 
       - name: Upload the build log
@@ -101,6 +102,7 @@ jobs:
           name: ios-build-log
           path: apps/ios/build.log
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 14
 
   package:
@@ -205,6 +207,7 @@ jobs:
             apps/ios/build/device-matrix/
             apps/ios/test.log
           if-no-files-found: warn
+          overwrite: true
           retention-days: 14
 
   # Evidence, not a gate: the layout tests above decide the result. It ran into its
@@ -248,6 +251,7 @@ jobs:
           name: ios-device-matrix-screenshots
           path: apps/ios/build/device-matrix/
           if-no-files-found: warn
+          overwrite: true
           retention-days: 14
 
   # The check's name from before the split. A part that failed, was skipped or was cancelled fails it.
