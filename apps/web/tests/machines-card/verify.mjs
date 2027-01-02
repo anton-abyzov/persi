@@ -125,6 +125,10 @@ const SCENES = {
     : {
         "x-renewal-failed": { query: "renewal-failed", readiness: null },
         "i-refusing": { query: "refusing", open: "card", readiness: "missing" },
+        "y-extend": { query: "aging", open: "card", readiness: "missing", themes: ["light", "dark"] },
+        "y-extend-held": { query: "aging-held", open: "card", readiness: "missing" },
+        "y-extend-refused": { query: "aging-refused", open: "card", readiness: "missing" },
+        "y-extend-limited": { query: "aging-limited", open: "card", readiness: "missing" },
         "j-code": { query: "code", open: "card", readiness: "missing" },
         "k-not-allowed": {
           query: "not-allowed",
@@ -362,7 +366,7 @@ async function datedLine({ card, name }) {
   equal(
     `${name}: AC-08 end date`,
     await outgoing(card).locator(NOTE).innerText(),
-    "Ends January 26. Studio Mac cannot renew it by itself.",
+    "Ends January 26. It does not renew by itself.",
   );
   equal(`${name}: AC-08 Extend`, await action(card, "extend").innerText(), "Extend");
 }
@@ -626,8 +630,144 @@ async function opensViewer({ page, card, name }) {
   equal(`${name}: AC-13 opens a viewer`, await viewers(page), ["Garden Mac"]);
 }
 
+/** 2156: the popup Extend opens, in one of its states. */
+const extendPopup = (page, phase) => page.locator(`[data-extend-phase="${phase}"]`);
+const extendConfirm = (page) => page.locator('[data-extend-action="confirm"]');
+const EXTENDS = { call: "allowWorkers", input: { id: "garden-mac", access: "full-access" } };
+/** Opens the popup and checks it says what is extended before anything is sent. */
+async function opensExtend({ page, card, name }) {
+  await action(card, "extend").click();
+  const popup = extendPopup(page, "explain");
+  await popup.waitFor();
+  const said = await popup.innerText();
+  for (const part of [
+    "Extend Studio Mac's access to Garden Mac",
+    "Agents on Studio Mac can start work on Garden Mac with Full access. This access ends January 8, 2027",
+    "Garden Mac sets its length, normally 30 days. It replaces the time left and does not add to it.",
+    "Nobody has to approve it on Garden Mac, and work already running there continues.",
+    "Screen sharing and remote unlock have their own dates and do not change.",
+  ])
+    check(`${name}: 2156 AC-01 says "${part.slice(0, 40)}"`, said.includes(part), said);
+  equal(`${name}: 2156 AC-01 nothing sent yet`, await written(page), []);
+  equal(`${name}: 2156 AC-01 one button`, await extendConfirm(page).innerText(), "Extend now");
+}
+
 /** Presses made after the pictures of the card at rest, by scene. */
 const PRESSES = {
+  "y-extend": async (given) => {
+    const { page, card, name, file } = given;
+    await opensExtend(given);
+    await shoot(page, `${file}-explain`);
+    // Escape sends nothing.
+    await page.keyboard.press("Escape");
+    await extendPopup(page, "explain").waitFor({ state: "detached" });
+    equal(`${name}: 2156 AC-01 Escape sends nothing`, await written(page), []);
+    await action(card, "extend").click();
+    await extendConfirm(page).click();
+    const done = extendPopup(page, "done");
+    await done.waitFor();
+    const said = await done.innerText();
+    check(
+      `${name}: 2156 AC-03 new end`,
+      said.includes("Extended. Studio Mac can start work on Garden Mac until January 26, 2027"),
+      said,
+    );
+    check(`${name}: 2156 AC-03 old end`, said.includes("Before this it ended January 8, 2027"), said);
+    equal(`${name}: 2156 one change sent`, await written(page), [EXTENDS]);
+    equal(
+      `${name}: 2156 AC-06 the line's new end`,
+      await outgoing(card).locator(NOTE).innerText(),
+      "Ends January 26. It does not renew by itself.",
+    );
+    const toast = await page.locator('[data-slot="toast-viewport"]').innerText();
+    check(
+      `${name}: 2156 AC-03 toast`,
+      toast.includes("Extended Studio Mac's access to Garden Mac") &&
+        toast.includes("Before this it ended January 8, 2027"),
+      toast,
+    );
+    await shoot(page, `${file}-done`);
+    await done.getByRole("button", { name: "Done" }).click();
+    await done.waitFor({ state: "detached" });
+    // AC-04: inside the other machine's minute the popup offers no second send.
+    await action(card, "extend").click();
+    const recent = extendPopup(page, "recent");
+    await recent.waitFor();
+    check(
+      `${name}: 2156 AC-04 says it just changed`,
+      (await recent.innerText()).includes("This access changed less than a minute ago."),
+      await recent.innerText(),
+    );
+    equal(`${name}: 2156 AC-04 no second send`, await extendConfirm(page).count(), 0);
+    await shoot(page, `${file}-recent`);
+    equal(`${name}: 2156 still one change`, await written(page), [EXTENDS]);
+  },
+  "y-extend-held": async (given) => {
+    const { page, card, name, file } = given;
+    await opensExtend(given);
+    await extendConfirm(page).click();
+    await extendPopup(page, "working").waitFor();
+    equal(
+      `${name}: 2156 AC-02 progress names the machine`,
+      await extendPopup(page, "working").getByRole("status").innerText(),
+      "Asking Garden Mac for a new term…",
+    );
+    equal(
+      `${name}: 2156 AC-02 line is held`,
+      [await action(card, "extend").innerText(), await level(card).isDisabled()],
+      ["Saving…", true],
+    );
+    const waiting = extendPopup(page, "waiting");
+    await waiting.waitFor();
+    check(
+      `${name}: 2156 AC-02 still waiting`,
+      (await waiting.innerText()).includes("Still waiting for Garden Mac."),
+      await waiting.innerText(),
+    );
+    await shoot(page, `${file}-waiting`);
+    await page.evaluate(() => window.fixture.answer());
+    await extendPopup(page, "done").waitFor();
+    equal(`${name}: 2156 one change sent`, await written(page), [EXTENDS]);
+  },
+  "y-extend-refused": async (given) => {
+    const { page, card, name, file } = given;
+    await opensExtend(given);
+    await extendConfirm(page).click();
+    const failed = extendPopup(page, "failed");
+    await failed.waitFor();
+    check(
+      `${name}: 2156 AC-05 reason in the popup`,
+      (await failed.getByRole("alert").innerText()).startsWith(
+        "Could not change access on Garden Mac. That machine could not be reached.",
+      ),
+      await failed.innerText(),
+    );
+    equal(`${name}: 2156 AC-05 retry`, await extendConfirm(page).innerText(), "Try again");
+    await shoot(page, `${file}-failed`);
+    await page.keyboard.press("Escape");
+    await failed.waitFor({ state: "detached" });
+    check(
+      `${name}: 2156 AC-05 reason stays on the line`,
+      (await outgoing(card).getByRole("alert").innerText()).startsWith(
+        "Could not change access on Garden Mac.",
+      ),
+    );
+  },
+  "y-extend-limited": async (given) => {
+    const { page, name, file } = given;
+    await opensExtend(given);
+    await extendConfirm(page).click();
+    const failed = extendPopup(page, "failed");
+    await failed.waitFor();
+    check(
+      `${name}: 2156 AC-04 limit is not a failure to extend`,
+      (await failed.getByRole("alert").innerText()).startsWith(
+        "This access changed less than a minute ago, so Garden Mac did not take another change.",
+      ),
+      await failed.innerText(),
+    );
+    await shoot(page, `${file}-limited`);
+  },
   "a-folded": async ({ page, card, name }) => {
     await viewScreen(card).click();
     await card.locator("[data-screen-share-readiness]").waitFor();
@@ -655,8 +795,12 @@ const PRESSES = {
       { call: "allowWorkers", input: { id: "garden-mac", access: "auto" } },
     ]);
     equal(`${name}: AC-07 level in force`, await level(card).innerText(), "Auto");
+    // 2156: the press says what Extend does first; nothing is sent until it is confirmed.
     await action(card, "extend").press("Enter");
-    await answeredLine(page, card);
+    await extendPopup(page, "explain").waitFor();
+    equal(`${name}: 2156 Extend sends nothing by itself`, (await written(page)).length, 1);
+    await page.keyboard.press("Escape");
+    await extendPopup(page, "explain").waitFor({ state: "detached" });
     check(`${name}: Extend keeps the focus`, await focused(action(card, "extend")));
   },
   "d-renewable": async (given) => {

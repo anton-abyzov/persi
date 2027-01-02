@@ -26,7 +26,7 @@ import { SidebarProvider } from "../../src/components/ui/sidebar";
 import { AnchoredToastProvider, ToastProvider, toastManager } from "../../src/components/ui/toast";
 import { setLocalePreference } from "../../src/i18n";
 import { AppAtomRegistryProvider } from "../../src/rpc/atomRegistry";
-import { calls } from "./mocks";
+import { answerHeld, calls } from "./mocks";
 import "./fixture.css";
 
 const PATH = "/settings/machines";
@@ -65,7 +65,14 @@ function raiseToast(thread: string) {
 }
 /** An ordinary notice, which goes by itself. */
 const raisePassingToast = () => void toastManager.add({ type: "success", title: "Copied" });
-const fixture = { calls, closed: 0, opened: [] as string[], raiseToast, raisePassingToast };
+const fixture = {
+  calls,
+  closed: 0,
+  opened: [] as string[],
+  raiseToast,
+  raisePassingToast,
+  answer: answerHeld,
+};
 Object.assign(window, { fixture });
 
 /** The sheet as routes/settings.tsx composes it, with only this page in it. */

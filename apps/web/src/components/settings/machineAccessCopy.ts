@@ -2,6 +2,7 @@ import { formatTime } from "./machineWorkGrants.logic";
 import type { StudioWorkGrant, StudioFleetWorkers } from "@specweave-studio/contracts/studioFleet";
 import type { TranslatePhrase } from "../../i18n";
 import { accessLabel } from "../../studio/fleetWorkers";
+import { endOf, extendResult } from "./extendAccess.logic";
 
 export type WorkAccessResult = Pick<StudioFleetWorkers, "access" | "expiresAt" | "renewable">;
 
@@ -103,7 +104,29 @@ export function workAccessResult(
   locale: string,
   tx: TranslatePhrase,
   alreadyAllowed = false,
+  /** The grant this one replaced, when the press extended access already in force. */
+  previous: WorkAccessResult | null = null,
 ) {
+  const level = grant.access ? tx(accessLabel(grant.access)) : tx("Allowed");
+  // An extension keeps the level and moves only the end, so it says both ends. The row's
+  // own sentence as the title would read as if nothing had happened.
+  if (
+    previous !== null &&
+    !grant.renewable &&
+    grant.expiresAt &&
+    previous.access === grant.access
+  ) {
+    const result = extendResult({ here: from, there: to, previous, next: grant, locale }, tx);
+    return {
+      title: tx("Extended {here}'s access to {there}", { here: from, there: to }),
+      description: [
+        `${level} · ${tx("until {date}", { date: endOf(grant.expiresAt, locale) })}`,
+        result.before,
+      ]
+        .filter((part) => part !== null)
+        .join(" · "),
+    };
+  }
   const lasts = grant.renewable
     ? tx("renews by itself")
     : grant.expiresAt
@@ -115,7 +138,6 @@ export function workAccessResult(
           }),
         })
       : null;
-  const level = grant.access ? tx(accessLabel(grant.access)) : tx("Allowed");
   return {
     title: alreadyAllowed
       ? tx("{from} can start work on {to}", { from, to })

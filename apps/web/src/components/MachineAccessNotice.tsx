@@ -12,6 +12,7 @@ import { type ReactNode, useState } from "react";
 import {
   actionError,
   beginMachineAction,
+  noteMachineActionDone,
   useMachineAction,
   workKey,
 } from "./settings/machineAction";
@@ -227,8 +228,17 @@ function EndingNotice({
       if (!failure)
         toastManager.add({
           type: "success",
-          ...workAccessResult(hereLabel, there, workers, locale, tx, true),
+          ...workAccessResult(
+            hereLabel,
+            there,
+            workers,
+            locale,
+            tx,
+            true,
+            news.machine.workers ?? null,
+          ),
         });
+      if (!failure) noteMachineActionDone(key);
     } catch (failure) {
       setError(actionError(failure));
     } finally {

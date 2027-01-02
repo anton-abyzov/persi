@@ -292,6 +292,37 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /**
+   * What an Allow, Change access or Extend came to, on its span and in the log. The end dates
+   * are the only proof a new term began: a refused change answers with the old grant too.
+   */
+  const recordAllow = (
+    machineId: string,
+    fields: {
+      readonly outcome: "minted" | "refused" | "rate_limited";
+      readonly access: StudioFleetWorkerAccess;
+      readonly reason?: StudioFleetWorkersProblem | null;
+      readonly previousExpiresAt?: string | null;
+      readonly expiresAt?: string | null;
+      readonly renewable?: boolean;
+      readonly durationMs?: number;
+    },
+  ) =>
+    Effect.gen(function* () {
+      yield* Effect.annotateCurrentSpan({
+        "fleet.machine.id": machineId,
+        "fleet.workers.outcome": fields.outcome,
+        "fleet.workers.access": fields.access,
+        ...(fields.reason ? { "fleet.workers.reason": fields.reason } : {}),
+        ...(fields.previousExpiresAt
+          ? { "fleet.workers.previous_expires_at": fields.previousExpiresAt }
+          : {}),
+        ...(fields.expiresAt ? { "fleet.workers.expires_at": fields.expiresAt } : {}),
+        ...(fields.renewable === undefined ? {} : { "fleet.workers.renewable": fields.renewable }),
+      });
+      yield* Effect.logInfo("Worker access change finished.", { machineId, ...fields });
+    });
+
   /** Mints and stores a grant; a mint failure is recorded as the machine's problem. */
   const mintAndStore = (
     target: FleetTarget,
@@ -496,21 +527,42 @@ const make = Effect.gen(function* () {
           return [true, current] as const;
         return [false, new Map(current).set(target.id, now)] as const;
       });
-      if (rateLimited) return yield* new FleetWorkerGrantError({ reason: "rate_limited" });
-      return yield* lock.withLock(
-        target.id,
-        Effect.gen(function* () {
-          // A refused mint issued nothing there, so a retry (such as with a pasted code) may follow at once.
-          if (!(yield* mintAndStore(target, input.access, input.pairingCode)))
-            yield* Ref.update(lastMint, (current) => {
-              const next = new Map(current);
-              next.delete(target.id);
-              return next;
+      if (rateLimited) {
+        yield* recordAllow(target.id, { outcome: "rate_limited", access: input.access });
+        return yield* new FleetWorkerGrantError({ reason: "rate_limited" });
+      }
+      return yield* lock
+        .withLock(
+          target.id,
+          Effect.gen(function* () {
+            const before = yield* readGrant(target);
+            const minted = yield* mintAndStore(target, input.access, input.pairingCode);
+            // A refused mint issued nothing there, so a retry (such as with a pasted code) may follow at once.
+            if (!minted)
+              yield* Ref.update(lastMint, (current) => {
+                const next = new Map(current);
+                next.delete(target.id);
+                return next;
+              });
+            const finished = yield* Clock.currentTimeMillis;
+            const workers = yield* describe(target, yield* readGrant(target), finished);
+            yield* recordAllow(target.id, {
+              outcome: minted ? "minted" : "refused",
+              access: input.access,
+              reason: workers.problem,
+              previousExpiresAt: before?.expiresAt ?? null,
+              expiresAt: workers.expiresAt,
+              renewable: workers.renewable,
+              durationMs: finished - now,
             });
-          return yield* describe(target, yield* readGrant(target), yield* Clock.currentTimeMillis);
-        }),
-      );
-    });
+            return workers;
+          }),
+        )
+        // The window that asked may give up first. A started change still finishes: stopping
+        // between the sign-in made there and the grant stored here would leave a session
+        // nobody holds, and the old grant on show.
+        .pipe(Effect.uninterruptible);
+    }).pipe(Effect.withSpan("FleetWorkerGrants.allow"));
 
   const stop: FleetWorkerGrants["Service"]["stop"] = (machineId) =>
     Effect.gen(function* () {

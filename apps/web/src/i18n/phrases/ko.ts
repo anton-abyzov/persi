@@ -5963,8 +5963,6 @@ export const ko: PhraseCatalog = {
   "{from} can't start work on {to}": "{from}은(는) {to}에서 작업을 시작할 수 없습니다",
   "Allow it on {there} in Settings > Machines": "{there}의 설정 > 머신에서 허용하세요",
   "Set up {here} to start work on {there}": "{here}이(가) {there}에서 작업을 시작하도록 설정",
-  "Ends {date}. {here} cannot renew it by itself.":
-    "{date}에 끝납니다. {here}에서 자동으로 갱신할 수 없습니다.",
   Extend: "연장",
   "Extend {here}'s access to {there}": "{there}에 대한 {here}의 권한 연장",
   "Only on {machine}": "{machine}에만 있음",

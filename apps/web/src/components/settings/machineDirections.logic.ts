@@ -301,9 +301,8 @@ export function outgoingLine(
   ].filter((fact): fact is string => fact !== null);
   const ends =
     !grant.renewable && grant.expiresAt
-      ? tx("Ends {date}. {here} cannot renew it by itself.", {
+      ? tx("Ends {date}. It does not renew by itself.", {
           date: longDateOf(grant.expiresAt),
-          here,
         })
       : null;
   return {

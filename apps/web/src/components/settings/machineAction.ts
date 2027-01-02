@@ -35,6 +35,19 @@ export function useMachineAction(key: string) {
   const read = () => active.get(key);
   return useSyncExternalStore(subscribe, read, read);
 }
+// When each change last went through, so a window that just changed access offers no
+// second send inside the other machine's one-minute limit. Kept beside the lease: the
+// card, its popup and the access notice all change the same grant.
+let changed = new Map<string, number>();
+export function noteMachineActionDone(key: string, at: number = Date.now()) {
+  changed = new Map(changed).set(key, at);
+  for (const listener of listeners) listener();
+}
+/** When the change under `key` last went through in this window, null when it has not. */
+export function useMachineActionDoneAt(key: string) {
+  const read = () => changed.get(key) ?? null;
+  return useSyncExternalStore(subscribe, read, read);
+}
 export const unconfirmed = () =>
   txNow(
     "No reply yet. The change may still take effect. Refresh Machines to check before trying again.",

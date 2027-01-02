@@ -1287,7 +1287,11 @@ describe("the access level on a composed card's outgoing line", () => {
     runtime.allowWorkers.mockRejectedValue(new Error(wait));
     read().line!.onPick("full-access");
     read().line!.onConfirm();
-    await vi.waitFor(() => expect(read().line!.error).toBe(wait));
+    // The one-minute limit means a change just went through, so it is not worded as a failure.
+    await vi.waitFor(() =>
+      expect(read().line!.error).toContain("changed less than a minute ago"),
+    );
+    const said = read().line!.error;
     await vi.waitFor(() => expect(read().line!.busy).toBe(false));
     expect(read()).toMatchObject({
       line: { view: { level: "auto", confirm: "extend" } },
@@ -1296,7 +1300,7 @@ describe("the access level on a composed card's outgoing line", () => {
     // The grant ended meanwhile, and its line with it: the reason is still said.
     const allowed = runtime.snapshot;
     runtime.snapshot = withGrant({ ...dated, status: "revoked" });
-    expect(read()).toMatchObject({ line: null, bottom: wait });
+    expect(read()).toMatchObject({ line: null, bottom: said });
     // The next pick starts afresh.
     runtime.snapshot = allowed;
     read().line!.onPick("full-access");

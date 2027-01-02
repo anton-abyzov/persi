@@ -6080,8 +6080,6 @@ export const fr: PhraseCatalog = {
   "Allow it on {there} in Settings > Machines": "Autorisez-le sur {there} dans Réglages > Machines",
   "Set up {here} to start work on {there}":
     "Configurer {here} pour démarrer du travail sur {there}",
-  "Ends {date}. {here} cannot renew it by itself.":
-    "Se termine le {date}. {here} ne peut pas le renouveler tout seul.",
   Extend: "Prolonger",
   "Extend {here}'s access to {there}": "Prolonger l’accès de {here} à {there}",
   "Only on {machine}": "Seulement sur {machine}",

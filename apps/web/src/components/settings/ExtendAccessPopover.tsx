@@ -1,0 +1,195 @@
+import { useEffect, useRef, useState } from "react";
+import type { StudioFleetWorkers } from "@specweave-studio/contracts/studioFleet";
+import { useLocale, useTx } from "../../i18n";
+import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import {
+  EXTEND_COOLDOWN_MS,
+  EXTEND_WAITING_MS,
+  endOf,
+  extendExplanation,
+  extendPhase,
+  extendResult,
+} from "./extendAccess.logic";
+import { unconfirmed } from "./machineAction";
+
+/**
+ * Extend on an allowed outgoing line. The press opens what it extends and why before
+ * anything is sent, then stays open through the answer: the line itself can read the
+ * same before and after, so the result is said where the press was made.
+ */
+export function ExtendAccessPopover({
+  workers,
+  here,
+  there,
+  busy,
+  working,
+  slow,
+  changedAt,
+  error,
+  onConfirm,
+}: {
+  /** The grant as last answered. */
+  readonly workers: StudioFleetWorkers;
+  readonly here: string;
+  readonly there: string;
+  /** Another change on this page is under way, so nothing can be sent. */
+  readonly busy: boolean;
+  /** This line's change is under way, from here or from the access notice. */
+  readonly working: boolean;
+  /** It passed its deadline with no answer. */
+  readonly slow: boolean;
+  /** When this window last changed this access, null when it has not. */
+  readonly changedAt: number | null;
+  /** Why the last change from this line did not take. */
+  readonly error: string | null;
+  readonly onConfirm: () => void;
+}) {
+  const tx = useTx();
+  const locale = useLocale();
+  const [open, setOpen] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [waited, setWaited] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  // The press is counted only once its change is seen under way: a press the page
+  // turned down sent nothing and must not read as done.
+  const pressed = useRef(false);
+  const before = useRef<Pick<StudioFleetWorkers, "expiresAt"> | null>(null);
+  useEffect(() => {
+    if (!working) {
+      setWaited(false);
+      return;
+    }
+    if (pressed.current) setSent(true);
+    const timer = setTimeout(() => setWaited(true), EXTEND_WAITING_MS);
+    return () => clearTimeout(timer);
+  }, [working]);
+  // The popup re-reads the clock when the minute after a change is over.
+  useEffect(() => {
+    if (!open || changedAt === null) return;
+    const left = changedAt + EXTEND_COOLDOWN_MS - Date.now();
+    if (left <= 0) return;
+    const timer = setTimeout(() => setNow(Date.now()), left);
+    return () => clearTimeout(timer);
+  }, [open, changedAt]);
+
+  const phase = extendPhase({
+    sent,
+    working,
+    waited,
+    slow,
+    error,
+    sinceChange: changedAt === null ? null : now - changedAt,
+  });
+  const explanation = extendExplanation(
+    { here, there, access: workers.access, expiresAt: workers.expiresAt, locale },
+    tx,
+  );
+  const send = () => {
+    pressed.current = true;
+    before.current = { expiresAt: workers.expiresAt };
+    onConfirm();
+  };
+  const result =
+    phase === "done"
+      ? extendResult({ here, there, previous: before.current, next: workers, locale }, tx)
+      : null;
+  const close = (
+    <Button size="xs" variant="outline" onClick={() => setOpen(false)}>
+      {tx("Done")}
+    </Button>
+  );
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) {
+          // A popup opened on a change already under way follows it to its answer.
+          pressed.current = false;
+          before.current = null;
+          setSent(working);
+          setNow(Date.now());
+        }
+        setOpen(next);
+      }}
+    >
+      <PopoverTrigger
+        render={
+          <Button
+            size="xs"
+            variant="outline"
+            className="shrink-0"
+            // The line's own change keeps the button live, so its progress can be reopened.
+            disabled={busy && !working}
+            aria-label={explanation.title}
+            data-direction-action="extend"
+          />
+        }
+      >
+        {working ? tx("Saving…") : tx("Extend")}
+      </PopoverTrigger>
+      <PopoverPopup side="top" align="end" width="md" singleTrigger aria-label={explanation.title}>
+        <div className="space-y-2 text-xs" data-extend-phase={phase}>
+          <PopoverTitle>{explanation.title}</PopoverTitle>
+          {phase === "explain" || phase === "failed" ? (
+            <>
+              {explanation.lines.map((line) => (
+                <p key={line} className="text-muted-foreground first-of-type:text-foreground">
+                  {line}
+                </p>
+              ))}
+              {phase === "failed" && error ? (
+                <p role="alert" className="text-destructive-foreground">
+                  {tx(error)}
+                </p>
+              ) : null}
+              <div className="flex justify-end pt-1">
+                <Button size="xs" disabled={busy} data-extend-action="confirm" onClick={send}>
+                  {phase === "failed" ? tx("Try again") : tx("Extend now")}
+                </Button>
+              </div>
+            </>
+          ) : phase === "done" && result ? (
+            <>
+              <p role="status" className="text-success-foreground">
+                {result.now}
+              </p>
+              {result.before ? <p className="text-muted-foreground">{result.before}</p> : null}
+              <div className="flex justify-end pt-1">{close}</div>
+            </>
+          ) : phase === "recent" ? (
+            <>
+              <p role="status">
+                {workers.expiresAt
+                  ? tx("This access changed less than a minute ago. It ends {date}.", {
+                      date: endOf(workers.expiresAt, locale),
+                    })
+                  : tx("This access changed less than a minute ago.")}
+              </p>
+              <p className="text-muted-foreground">
+                {tx("{there} takes one change a minute, so there is nothing more to send now.", {
+                  there,
+                })}
+              </p>
+              <div className="flex justify-end pt-1">{close}</div>
+            </>
+          ) : (
+            <>
+              <p role="status">{tx("Asking {there} for a new term…", { there })}</p>
+              {phase === "waiting" ? (
+                <p className="text-muted-foreground">
+                  {tx(
+                    "Still waiting for {there}. On a slow connection this can take up to a minute. You can close this: the line shows the result.",
+                    { there },
+                  )}
+                </p>
+              ) : phase === "unconfirmed" ? (
+                <p className="text-warning-foreground">{unconfirmed()}</p>
+              ) : null}
+            </>
+          )}
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}

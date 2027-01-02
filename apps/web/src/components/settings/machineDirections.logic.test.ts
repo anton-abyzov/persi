@@ -194,7 +194,7 @@ describe("outgoingLine", () => {
     });
     expect(line(workers("allowed", { renewable: false, expiresAt }), true, true)).toMatchObject({
       facts: [],
-      note: `Ends ${date}. Studio Mac cannot renew it by itself.`,
+      note: `Ends ${date}. It does not renew by itself.`,
     });
     expect(line(workers("allowed", { expiresAt }), true, true).note).toBeNull();
     expect(line(workers("allowed", { renewable: false }), true)).toMatchObject({
