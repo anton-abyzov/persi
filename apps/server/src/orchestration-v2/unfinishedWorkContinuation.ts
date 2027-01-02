@@ -303,6 +303,29 @@ function resolveActiveStopOrScopeLimit(
     } else {
       otherStop = advanceStopState(otherStop, message);
     }
+    if (
+      index > 0 &&
+      incrementId !== undefined &&
+      isNewWork &&
+      !isResume &&
+      !isAdditiveTaskAssignmentText(text) &&
+      !messageTargetsIncrementOrTasks(message, incrementId) &&
+      !isExplicitLiftPublicationHoldText(text) &&
+      !/^(?:finish|complete|deliver|ship)\s+(?:the\s+|this\s+)?(?:film|video|app|feature|project|migration|work|everything|all)\b/iu.test(
+        text,
+      )
+    ) {
+      const narrowedState: ActiveStopState = {
+        scopedTaskKeys: new Set(),
+        readOnly: false,
+        incrementBlockedOnly: true,
+      };
+      if (isPerson) {
+        personStop = personStop ?? narrowedState;
+      } else {
+        otherStop = otherStop ?? narrowedState;
+      }
+    }
     if (messageTextNamesDifferentIncrement(text, incrementId)) {
       const redirectedState: ActiveStopState = {
         scopedTaskKeys: new Set(),
@@ -432,15 +455,21 @@ function resolveIncrementTaskScope(
       for (const key of excludedKeys) excluded.add(key);
       continue;
     }
-    if (isNewWork && taskKeys.size === 0 && messageTextTargetsIncrementOrTasks(text, incrementId)) {
+    if (
+      (isNewWork || isOrdinaryInitialWorkBriefText(text)) &&
+      taskKeys.size === 0 &&
+      messageTextTargetsIncrementOrTasks(text, incrementId)
+    ) {
       if (excludedKeys.size === 0 && hasUnclassifiedIncrementTaskIds(text)) {
         unclassifiedTaskScope = true;
         continue;
       }
-      assigned = null;
-      excluded = new Set(excludedKeys);
-      unclassifiedTaskScope = false;
-      continue;
+      if (isNewWork) {
+        assigned = null;
+        excluded = new Set(excludedKeys);
+        unclassifiedTaskScope = false;
+        continue;
+      }
     }
     for (const key of excludedKeys) excluded.add(key);
   }
@@ -988,8 +1017,6 @@ export function decideUnfinishedWorkContinuation(input: {
   ) {
     return null;
   }
-  const nonDirectiveWithoutWorkProgress =
-    !completedRunHasWorkProgress && !latestIsWorkOrResumeDirective;
   // Fail closed when the latest stop-authority message (initial or follow-up)
   // is not a recognized work/resume directive (or a steering follow-up with progress).
   const isActiveAuthorityMessage =
@@ -1009,9 +1036,18 @@ export function decideUnfinishedWorkContinuation(input: {
     !blocksIncrementFromPriorStop &&
     !readOnlyOrSideQuestion &&
     isOrdinaryInitialWorkBriefText(latestAuthorityText);
+  const initialBriefTargetsBoundIncrement =
+    initialBriefAllowsAdmission &&
+    input.increment !== undefined &&
+    messageTargetsIncrementOrTasks(latestAuthorityMessage, input.increment.incrementId);
+  const nonDirectiveWithoutWorkProgress =
+    !completedRunHasWorkProgress &&
+    !latestIsWorkOrResumeDirective &&
+    !initialBriefTargetsBoundIncrement;
   const authorityBlocksIncrement =
     isActiveAuthorityMessage &&
     !latestIsWorkOrResumeDirective &&
+    !initialBriefTargetsBoundIncrement &&
     !(hasLaterAuthorityFollowup && latestIsSteeringFollowup && completedRunHasWorkProgress);
   const activeIncrementIds = new Set<string>();
   const boundIncNum = boundIncrementNumber(input.increment?.incrementId);

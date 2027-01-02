@@ -10,6 +10,8 @@ import {
 } from "./unfinishedWorkContinuation.ts";
 import {
   detectUnfinishedWorkAdmission,
+  extractAssignedIncrementTaskKeys,
+  extractExcludedIncrementTaskKeys,
   isAffirmativeOrChoiceCardAnswerText,
   isNewWorkAssignmentText,
   isStopOrPauseText,
@@ -696,5 +698,158 @@ describe("live question cards, multi-line briefs, and conditional stop rules", (
       defersToParent: false,
     });
     expect(largeDecision?.kind).toBe("increment");
+  });
+
+  it("excludes negated pick-up/resume verbs, blocks narrower non-increment limits, allows natural increment briefs, and stops when asking user to choose (review round 37)", () => {
+    const threeTaskInc = (): ThreadIncrementProgress =>
+      ({
+        ...activeIncrement(),
+        tasks: [
+          { id: "T-01", title: "Task 1", status: "done", criteria: [], note: null, leased: false },
+          {
+            id: "T-02",
+            title: "Task 2",
+            status: "planned",
+            criteria: [],
+            note: null,
+            leased: false,
+          },
+          {
+            id: "T-03",
+            title: "Task 3",
+            status: "planned",
+            criteria: [],
+            note: null,
+            leased: false,
+          },
+        ],
+      }) as unknown as ThreadIncrementProgress;
+
+    // Finding 1: negated assignment verbs must exclude, never assign.
+    expect([...extractAssignedIncrementTaskKeys("Do not pick up T-02 or T-03")]).toEqual([]);
+    expect([...extractExcludedIncrementTaskKeys("Do not pick up T-02 or T-03")]).toEqual([
+      "task:2",
+      "task:3",
+    ]);
+    expect([...extractAssignedIncrementTaskKeys("Do not resume T-02")]).toEqual([]);
+    expect([...extractExcludedIncrementTaskKeys("Do not resume T-02")]).toEqual(["task:2"]);
+    expect(isStopOrPauseText("Do not pick up T-02 or T-03")).toBe(true);
+    expect(isStopOrPauseText("Do not resume T-02")).toBe(true);
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+          personMsg(
+            "msg-2",
+            "Finish the current task. Don't pick up T-02.",
+            "2027-01-01T10:05:00.000Z",
+          ),
+        ],
+        subagents: [],
+        increment: threeTaskInc(),
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Finished the current task.",
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // Finding 2: common "no other work" limits and narrower non-increment follow-ups do not resume the increment.
+    for (const limitedFollowup of [
+      "Fix the tests. Don't start anything new.",
+      "Fix the failing test. Do not start new tasks.",
+      "Fix the failing test. Don't pick up any other tasks.",
+      "Finish this one and check in before the next task",
+      "Merge what you have and close the session",
+      "Fix the typo in README and wrap it there.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Build increment 2143", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", limitedFollowup, "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          increment: threeTaskInc(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Done with the requested fix.",
+          defersToParent: false,
+        }),
+        limitedFollowup,
+      ).toBeNull();
+    }
+
+    // Finding 3: finish-line stops and natural initial briefs naming the bound increment continue.
+    for (const naturalBrief of [
+      "Implement increment 2143. Stop when all tasks are done.",
+      "Build increment 2143. Then stop.",
+      "Use /sw-do to implement increment 2143.",
+      "Your job is increment 2143.",
+      "We need increment 2143 finished today.",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", naturalBrief, "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: threeTaskInc(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Completed T-01.",
+        defersToParent: false,
+      });
+      expect(decision?.kind, naturalBrief).toBe("increment");
+    }
+
+    // Finding 4: replies asking the user to choose stop on both increment and admission paths.
+    for (const choiceReply of [
+      "T-01 is done. T-02 needs a decision on the price: A or B.",
+      "I recommend option B for T-02; reply with A or B.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: threeTaskInc(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: choiceReply,
+          defersToParent: false,
+        }),
+        `increment path: ${choiceReply}`,
+      ).toBeNull();
+
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Build the pricing page", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: `${choiceReply} The work is not finished yet.`,
+          defersToParent: false,
+        }),
+        `admission path: ${choiceReply}`,
+      ).toBeNull();
+    }
   });
 });

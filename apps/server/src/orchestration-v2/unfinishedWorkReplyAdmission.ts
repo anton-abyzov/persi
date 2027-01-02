@@ -123,6 +123,8 @@ const PAST_FIX_OR_UI_STATE_SENTENCE =
 const USER_DECISION_OR_APPROVAL_NEEDED = new RegExp(
   [
     "\\b(?:needs?|requires?|waiting\\s+(?:on|for)|blocked\\s+(?:on|by))\\s+(?:your|the\\s+user(?:'s)?|a\\s+human|manual)\\b|",
+    "\\b(?:needs?|requires?)\\s+(?:a\\s+|an\\s+|your\\s+)?(?:(?:explicit|final|product|pricing|design|user|human)\\s+)?(?:decision|choice|call|ruling|confirmation|sign[- ]?off|approval|input|answer|direction)\\b|",
+    "\\b(?:reply|respond|answer)\\s+with\\b|",
     "\\b(?:awaiting|pending)\\s+your\\s+(?:approval|review|sign[- ]?off|confirmation|decision|input|answer|reply|go-?ahead|feedback)\\b|",
     "\\b(?:decision|confirmation|approval|input|answer|feedback|sign[- ]?off|permission|direction|guidance)\\s+from\\s+you\\b|",
     "\\b(?:tell\\s+me|let\\s+me\\s+know|confirm|clarify|advise|pick|choose|decide)\\s+(?:which|whether|if|what|how|your\\s+(?:preferred|choice|preference|option|price|pricing|budget|plan|approach|direction))\\b|",
