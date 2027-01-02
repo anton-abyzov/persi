@@ -22,7 +22,7 @@ import { questionAnswerRequestId } from "./questionAnswerText.ts";
 import { isPersonStopRequest } from "./systemInterruptReasons.ts";
 import {
   detectUnfinishedWorkAdmission,
-  EXPLICIT_PREMATURE_STOP,
+  hasExplicitPrematureStop,
   extractAssignedIncrementTaskKeys,
   extractExcludedIncrementTaskKeys,
   extractExplicitLiftPublicationHoldActions,
@@ -40,7 +40,10 @@ import {
   isSideQuestionText,
   isSteeringFollowupText,
   isStopOrPauseText,
+  isEligibleIncrementOwnerSibling,
+  messageTextNamesDifferentIncrement,
   messageTextTargetsIncrementOrTasks,
+  type IncrementSiblingShellSlice,
   normalizeApostrophes,
   PUBLICATION_HOLD_PATTERN,
   hasUnnegatedStopPauseOrHoldWord,
@@ -466,6 +469,11 @@ function resolveActiveStopOrScopeLimit(
     if (state.readOnly && isPlanOrDocOnlyEditText(nextText)) {
       return state;
     }
+    if (messageTextNamesDifferentIncrement(nextText, incrementId)) {
+      return isExplicitResumeOrWidenDirective(message) || isNewWorkAssignmentDirective(message)
+        ? { ...state, incrementBlockedOnly: true }
+        : state;
+    }
     if (isExplicitResumeOrWidenDirective(message)) {
       return null;
     }
@@ -544,6 +552,18 @@ function resolveActiveStopOrScopeLimit(
       otherStop = advanceStopState(otherStop, message);
     } else {
       otherStop = advanceStopState(otherStop, message);
+    }
+    if (messageTextNamesDifferentIncrement(text, incrementId)) {
+      const redirectedState: ActiveStopState = {
+        scopedTaskKeys: new Set(),
+        readOnly: false,
+        incrementBlockedOnly: true,
+      };
+      if (isPerson) {
+        personStop = personStop ?? redirectedState;
+      } else {
+        otherStop = otherStop ?? redirectedState;
+      }
     }
   }
   const blocksAll =
@@ -778,16 +798,24 @@ function resolvePersonStopButtonState(
     for (const message of activeResumerMessages) {
       if (!authorityPredicate(message) || !isClearedBy(stop, message)) continue;
       if (isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId)) continue;
+      const namesDifferentIncrement = messageTextNamesDifferentIncrement(
+        message.text ?? "",
+        incrementId,
+      );
       if (
-        isExplicitResumeOrWidenDirective(message) ||
-        (isNewWorkAssignmentDirective(message) &&
-          messageTargetsIncrementOrTasks(message, incrementId))
+        !namesDifferentIncrement &&
+        (isExplicitResumeOrWidenDirective(message) ||
+          (isNewWorkAssignmentDirective(message) &&
+            messageTargetsIncrementOrTasks(message, incrementId)))
       ) {
         clearedForIncrement = true;
         clearedForNewWork = true;
         break;
       }
-      if (isNewWorkAssignmentDirective(message)) {
+      if (
+        isNewWorkAssignmentDirective(message) ||
+        (namesDifferentIncrement && isExplicitResumeOrWidenDirective(message))
+      ) {
         clearedForNewWork = true;
       }
     }
@@ -1022,41 +1050,7 @@ export function unfinishedWorkThreadEligible(input: {
   return true;
 }
 
-export interface IncrementSiblingShellSlice {
-  readonly id: string;
-  readonly projectId: string;
-  readonly archivedAt: unknown;
-  readonly deletedAt?: unknown;
-  readonly settledAt: unknown;
-  readonly settledOverride: string | null;
-  readonly activeRunId: unknown;
-  readonly reviewOf?: unknown;
-  readonly routing?:
-    | {
-        readonly taskClass?: string | undefined;
-        readonly reviewFamily?: string | undefined;
-      }
-    | null
-    | undefined;
-}
-
-export function isEligibleIncrementOwnerSibling(
-  candidate: IncrementSiblingShellSlice,
-  projectId: string,
-  selfThreadId: string,
-): boolean {
-  return (
-    candidate.projectId === projectId &&
-    candidate.id !== selfThreadId &&
-    candidate.archivedAt === null &&
-    candidate.deletedAt == null &&
-    candidate.settledOverride !== "settled" &&
-    (candidate.settledOverride === "active" || candidate.settledAt === null) &&
-    candidate.reviewOf === undefined &&
-    candidate.routing?.taskClass !== "review" &&
-    candidate.routing?.reviewFamily === undefined
-  );
-}
+export { isEligibleIncrementOwnerSibling, type IncrementSiblingShellSlice };
 
 /**
  * Classifies sibling ownership of an increment:
@@ -1301,7 +1295,7 @@ export function decideUnfinishedWorkContinuation(input: {
     return null;
   }
   const cleanedReply = stripNonProseForAdmission(input.completedAssistantText ?? "");
-  const explicitPrematureStop = EXPLICIT_PREMATURE_STOP.test(cleanedReply);
+  const explicitPrematureStop = hasExplicitPrematureStop(cleanedReply);
   if (
     replyAsksUserOrNeedsApproval(cleanedReply) ||
     REQUESTED_STOP_ACKNOWLEDGMENT.test(cleanedReply)

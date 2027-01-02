@@ -606,4 +606,19 @@ it("preserves the previous completed run report when a continuation run fails or
   );
   assert.include(cancelledResult.text, "Child task ended with status cancelled.");
   assert.include(cancelledResult.text, "Completed T-01 and verified unit tests.");
+
+  const continuationCompletedEmptyRun = {
+    ...continuationFailedRun,
+    status: "completed" as const,
+  };
+  const completedEmptyResult = subagentResultForRun(
+    {
+      ...projection,
+      messages: [{ ...previousReport.message, runId: completedRun.id }],
+      turnItems: [{ ...previousReport.turnItem, runId: completedRun.id }],
+    },
+    continuationCompletedEmptyRun,
+    { previousCompletedRun: completedRun },
+  );
+  assert.equal(completedEmptyResult.text, "Completed T-01 and verified unit tests.");
 });

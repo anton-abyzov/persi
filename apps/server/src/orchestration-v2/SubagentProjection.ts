@@ -283,10 +283,7 @@ export function subagentResultForRun(
       ? (message?.text ?? turnItem.text)
       : undefined;
   const previousCompletedReport =
-    run.status !== "completed" &&
-    message === null &&
-    turnItem === null &&
-    options?.previousCompletedRun !== undefined
+    message === null && turnItem === null && options?.previousCompletedRun !== undefined
       ? assistantReportTextForRun(projection, options.previousCompletedRun.id)
       : undefined;
   const text =
@@ -300,7 +297,7 @@ export function subagentResultForRun(
     message?.text ??
     turnItem?.text ??
     (run.status === "completed"
-      ? SUBAGENT_NO_RESULT_TEXT
+      ? (previousCompletedReport ?? SUBAGENT_NO_RESULT_TEXT)
       : previousCompletedReport !== undefined
         ? `Child task ended with status ${run.status}.\n\nLast completed assistant report before automatic continuation ended:\n\n${previousCompletedReport}`
         : `Child task ended with status ${run.status}.`);

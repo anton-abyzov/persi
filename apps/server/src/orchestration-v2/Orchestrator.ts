@@ -13399,17 +13399,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (recoveryStopped) return;
       const recoveredResult = resultTransfers.length > 0;
 
-      const previousCompletedRun =
-        childRun.status !== "completed" &&
-        isUnfinishedWorkContinuationMessageId(childRun.userMessageId)
-          ? childControls.runs
-              .filter(
-                (candidate) => candidate.status === "completed" && runRanAfter(childRun, candidate),
-              )
-              .toSorted((left, right) =>
-                runRanAfter(left, right) ? -1 : runRanAfter(right, left) ? 1 : 0,
-              )[0]
-          : undefined;
+      const previousCompletedRun = isUnfinishedWorkContinuationMessageId(childRun.userMessageId)
+        ? childControls.runs
+            .filter(
+              (candidate) => candidate.status === "completed" && runRanAfter(childRun, candidate),
+            )
+            .toSorted((left, right) =>
+              runRanAfter(left, right) ? -1 : runRanAfter(right, left) ? 1 : 0,
+            )[0]
+        : undefined;
       const childResult = yield* projectionStore.getThreadRecords(
         childThreadId,
         ["messages", "turnItems"],

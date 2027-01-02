@@ -618,4 +618,243 @@ describe("unfinishedWorkContinuation review round 25 follow-ups", () => {
       expect(decision?.kind, reply).toBe("admission");
     }
   });
+
+  it("blocks bound increment when another increment is named, excludes or/nor task lists, scopes premature-stop subjects, strips report-back finish lines, and pauses on take a break", () => {
+    const threeTaskInc = {
+      ...activeIncrement(),
+      tasks: [
+        { id: "T-01", status: "done", title: "First task" },
+        { id: "T-02", status: "planned", title: "Second task" },
+        { id: "T-03", status: "planned", title: "Third task" },
+      ],
+    } as unknown as ThreadIncrementProgress;
+
+    // Naming a different increment (2150) after a text Stop, Stop button, or redirect never restarts bound 2143.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143"),
+          personMessage("msg-2", "Stop"),
+          personMessage("msg-3", "Implement increment 2150"),
+        ],
+        subagents: [],
+        completedRunId: "run-3",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "Completed increment 2150.",
+        defersToParent: false,
+        increment: threeTaskInc,
+      }),
+    ).toBeNull();
+
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "cancelled", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143"),
+          personMessage("msg-2", "Implement increment 2150"),
+        ],
+        allTurnItems: [
+          {
+            type: "run_interrupt_request",
+            runId: "run-1",
+            message: "Stopped by user",
+          },
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "Completed increment 2150.",
+        defersToParent: false,
+        increment: threeTaskInc,
+      }),
+    ).toBeNull();
+
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Work on increment 2150 instead")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "Completed increment 2150.",
+        defersToParent: false,
+        increment: threeTaskInc,
+      }),
+    ).toBeNull();
+
+    // Returning explicitly to the bound increment 2143 resumes it.
+    const returnedToBound = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMessage("msg-1", "Work on increment 2150 instead"),
+        personMessage("msg-2", "Now finish increment 2143"),
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "Finished T-01.",
+      defersToParent: false,
+      increment: threeTaskInc,
+    });
+    expect(returnedToBound?.kind).toBe("increment");
+
+    // "or" / "nor" task exclusion lists exclude every named task ID.
+    for (const followup of [
+      "Please don't do T-02 or T-03",
+      "Do not touch T-02 or T-03",
+      "Skip T-02 or T-03 for now",
+      "Do everything except T-02 or T-03",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement increment 2143"),
+            personMessage("msg-2", followup),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: workProgressItems,
+          completedAssistantText: "Finished T-01.",
+          defersToParent: false,
+          increment: threeTaskInc,
+        }),
+        followup,
+      ).toBeNull();
+    }
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143 but do not start T-02 or T-03"),
+        ],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "Finished T-01.",
+        defersToParent: false,
+        increment: threeTaskInc,
+      }),
+    ).toBeNull();
+    expect([...extractExcludedIncrementTaskKeys("Skip tasks 2 or 3")]).toEqual([
+      "task:2",
+      "task:3",
+    ]);
+
+    // Third-party "stopped early" mentions and past bug fixes never trigger explicit premature stop.
+    for (const [prompt, reply] of [
+      [
+        "Why did the nightly job fail?",
+        "The nightly job stopped early because the disk was full. The cleanup step has run since.",
+      ],
+      [
+        "Review PR 12 and report the findings",
+        "One finding: the importer stopped early on empty rows.",
+      ],
+      ["Fix the importer", "Fixed the importer. It stopped early on empty rows before."],
+    ] as const) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", prompt)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [],
+          completedAssistantText: reply,
+          defersToParent: false,
+        }),
+        reply,
+      ).toBeNull();
+    }
+    expect(detectUnfinishedWorkAdmission("I fixed the bug where I stopped early.").matched).toBe(
+      false,
+    );
+
+    // Ordinary "report back to me when done" briefs stay active (not Stops), while per-task gates stay Stops.
+    const coordBrief =
+      "Implement all tasks, run focused tests, open a PR and report back to me when done.";
+    const filmBrief = "Finish the six chapters and report back to me when done.";
+    expect(isStopOrPauseText(coordBrief)).toBe(false);
+    expect(isStopOrPauseText(filmBrief)).toBe(false);
+    expect(
+      isStopOrPauseText("Implement all tasks and report back to me after each task when done."),
+    ).toBe(true);
+    const coordIncDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [coordinatorMessage("msg-1", coordBrief)],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "T-01 is done.",
+      defersToParent: false,
+      coordinatorThreadId: "project-coordinator:p1",
+      increment: activeIncrement(),
+    });
+    expect(coordIncDecision?.kind).toBe("increment");
+    const filmDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", filmBrief)],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "The migration remains unfinished.",
+      defersToParent: false,
+    });
+    expect(filmDecision?.kind).toBe("admission");
+
+    // "Take a break" pauses instead of restarting the increment.
+    expect(isStopOrPauseText("Take a break")).toBe(true);
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143"),
+          personMessage("msg-2", "Take a break"),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "Paused.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+  });
 });
