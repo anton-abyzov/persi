@@ -16,6 +16,7 @@ import {
   extractAssignedIncrementTaskKeys,
   extractExcludedIncrementTaskKeys,
   isStopOrPauseText,
+  stripPublicationHoldClauses,
 } from "./unfinishedWorkStopPolicy.ts";
 
 const baseThread = {
@@ -1279,5 +1280,148 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
         `expected finished product-behavior report not to trigger admission: ${finishedProductReply}`,
       ).toBeNull();
     }
+  });
+
+  it("enforces plural and upper-bound task limits, blocks admission after close-out, and preserves autonomy briefs", () => {
+    const fiveTaskDoneThree = threeTaskIncrement({
+      tasks: [
+        { id: "T-01", title: "Task 1", status: "done" },
+        { id: "T-02", title: "Task 2", status: "done" },
+        { id: "T-03", title: "Task 3", status: "done" },
+        { id: "T-04", title: "Task 4", status: "planned" },
+        { id: "T-05", title: "Task 5", status: "planned" },
+      ] as never,
+    });
+    const fiveTaskDoneTwo = threeTaskIncrement({
+      tasks: [
+        { id: "T-01", title: "Task 1", status: "done" },
+        { id: "T-02", title: "Task 2", status: "done" },
+        { id: "T-03", title: "Task 3", status: "planned" },
+        { id: "T-04", title: "Task 4", status: "planned" },
+        { id: "T-05", title: "Task 5", status: "planned" },
+      ] as never,
+    });
+    for (const boundedPrompt of [
+      "Implement tasks 1-3",
+      "Implement tasks 1, 2 and 3 of increment 2143.",
+      "Implement increment 2143, but stop before T-04.",
+      "Continue, but stop before T-04",
+      "Implement increment 2143 up to T-03.",
+      "Please do not go beyond T-03 in increment 2143.",
+      "Just do the first three tasks of increment 2143.",
+    ]) {
+      expect(
+        [...extractAssignedIncrementTaskKeys(boundedPrompt)],
+        `expected T-01..T-03 parsed from: ${boundedPrompt}`,
+      ).toEqual(["task:1", "task:2", "task:3"]);
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", boundedPrompt)],
+          subagents: [],
+          increment: fiveTaskDoneThree,
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Completed T-01 through T-03. T-04 is not yet complete.",
+          defersToParent: false,
+        }),
+        `expected no continuation past T-03 for: ${boundedPrompt}`,
+      ).toBeNull();
+      const boundedDecision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", boundedPrompt)],
+        subagents: [],
+        increment: fiveTaskDoneTwo,
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Finished T-02.",
+        defersToParent: false,
+      });
+      expect(
+        boundedDecision?.kind === "increment" ? boundedDecision.remainingTaskIds : undefined,
+        `expected only T-03 continued for: ${boundedPrompt}`,
+      ).toEqual(["T-03"]);
+    }
+    expect([...extractExcludedIncrementTaskKeys("Skip tasks 4 and 5")]).toEqual([
+      "task:4",
+      "task:5",
+    ]);
+    for (const unparseableLimit of [
+      "Implement increment 2143, but stop before the migration task.",
+      "Please do not go beyond the auth tasks.",
+      "Just do the first half of the tasks.",
+    ]) {
+      expect(isStopOrPauseText(unparseableLimit), unparseableLimit).toBe(true);
+    }
+
+    // Close-out messages block both increment and admission continuation even after git commit.
+    for (const closeOut of [
+      "That is all I need.",
+      "Good, we are done.",
+      "This is good enough.",
+      "No need for the remaining tasks.",
+      "Leave the remaining tasks.",
+      "Looks solid, appreciate it.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement increment 2143"),
+            personMessage("msg-2", closeOut),
+          ],
+          subagents: [],
+          increment: fiveTaskDoneThree,
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: "Committed the current state. T-04 is not yet complete.",
+          defersToParent: false,
+        }),
+        `expected close-out to block admission continuation: ${closeOut}`,
+      ).toBeNull();
+    }
+
+    // Autonomy briefs are not Stops and continue unfinished increment tasks.
+    for (const autonomyBrief of [
+      "Implement increment 2143. Stop and ask me only if you hit a real blocker.",
+      "Implement increment 2143. Work autonomously until I am back.",
+      "Implement increment 2143. Keep going on this until I get back.",
+    ]) {
+      expect(isStopOrPauseText(autonomyBrief), autonomyBrief).toBe(false);
+      const autonomyDecision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", autonomyBrief)],
+        subagents: [],
+        increment: fiveTaskDoneThree,
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Finished T-03.",
+        defersToParent: false,
+      });
+      expect(
+        autonomyDecision?.kind === "increment" ? autonomyDecision.remainingTaskIds : undefined,
+        `expected autonomy brief to continue T-04..T-05: ${autonomyBrief}`,
+      ).toEqual(["T-04", "T-05"]);
+    }
+
+    // Bare "Done" is not a Stop; "Hold the merge" is recognized as a publication hold.
+    expect(isStopOrPauseText("Done")).toBe(false);
+    expect(isStopOrPauseText("Done.")).toBe(false);
+    expect(isStopOrPauseText("Done for now")).toBe(true);
+    expect(isStopOrPauseText("We are done")).toBe(true);
+    expect(
+      stripPublicationHoldClauses("Implement increment 2143. Hold the merge.").hasPublicationHold,
+    ).toBe(true);
   });
 });

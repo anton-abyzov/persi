@@ -1311,6 +1311,10 @@ export function decideUnfinishedWorkContinuation(input: {
     isExplicitResumeOrWidenDirective(latestAuthorityMessage) ||
     isNewWorkAssignmentDirective(latestAuthorityMessage) ||
     latestIsBareAffirmative ||
+    (!blocksIncrementFromPriorStop &&
+      latestAuthorityMessage !== undefined &&
+      !isStopOrPauseText(latestAuthorityText) &&
+      isExplicitLiftPublicationHoldText(latestAuthorityText)) ||
     isUnfinishedWorkContinuationMessageId(triggerMessage?.id) ||
     (latestAuthorityMessage !== undefined &&
       questionAnswerRequestId(String(latestAuthorityMessage.id)) !== null);
@@ -1379,7 +1383,17 @@ export function decideUnfinishedWorkContinuation(input: {
     };
   }
 
-  if (admission.matched && (!nonDirectiveWithoutWorkProgress || explicitPrematureStop)) {
+  const scopedIncrementSatisfied =
+    input.increment !== undefined &&
+    (assignedTaskKeys !== null || excludedTaskKeys.size > 0) &&
+    remainingTasks.length === 0;
+  if (
+    admission.matched &&
+    ((!nonDirectiveWithoutWorkProgress &&
+      !laterFollowupBlocksIncrement &&
+      !scopedIncrementSatisfied) ||
+      explicitPrematureStop)
+  ) {
     const preservesPublicationHold =
       userSetPublicationHold ||
       admission.preservesPublicationHold ||

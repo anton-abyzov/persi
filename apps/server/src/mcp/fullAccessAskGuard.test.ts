@@ -1081,6 +1081,8 @@ describe("fullAccessAskRefusal", () => {
       "Should I open the file and share it with Bob?",
       "Should I open the video and share it with the client?",
       "Should I move the Save button next to the browser preview?",
+      "Should I open a PR to the React repo?",
+      "Should I run the load tests against the customer site?",
     ]) {
       expect(
         ask(qualifiedQuestion, [{ label: "Yes" }, { label: "No" }]),
@@ -1092,6 +1094,8 @@ describe("fullAccessAskRefusal", () => {
       "Should we close the increment?",
       "Shall I merge the change?",
       "Should I merge the branch?",
+      "Should I open a PR?",
+      "Should I run the unit tests?",
     ]) {
       expect(
         ask(bareQuestion, [{ label: "Yes" }, { label: "No" }])?.category,
