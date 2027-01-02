@@ -4,7 +4,12 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
 
-import { isCodexApiProxyTargetAllowed, startCodexApiProxy } from "./CodexApiProxy.ts";
+import {
+  extractEnvBaseUrlTargets,
+  isCodexApiProxyTargetAllowed,
+  isPrivateOrMetadataHost,
+  startCodexApiProxy,
+} from "./CodexApiProxy.ts";
 
 function sendRawHttp(port: number, payload: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -45,6 +50,41 @@ describe("CodexApiProxy", () => {
       isCodexApiProxyTargetAllowed("proxy.corp.example", 443, [
         { host: "proxy.corp.example", port: 8443 },
       ]),
+    );
+  });
+
+  it("blocks bracketed/expanded/IPv4-mapped IPv6 private hosts and rejects http: base URLs", () => {
+    for (const blocked of [
+      "[::1]",
+      "::",
+      "0:0:0:0:0:0:0:1",
+      "::ffff:127.0.0.1",
+      "::ffff:7f00:1",
+      "::ffff:169.254.169.254",
+      "::ffff:a9fe:a9fe",
+      "[::ffff:169.254.169.254]",
+      "64:ff9b::127.0.0.1",
+      "100.64.0.1",
+      "fe80::1%en0",
+    ]) {
+      assert.isTrue(isPrivateOrMetadataHost(blocked), `expected ${blocked} to be blocked`);
+    }
+    assert.isFalse(isPrivateOrMetadataHost("2606:4700:4700::1111"));
+    assert.isFalse(isPrivateOrMetadataHost("api.openai.com"));
+
+    assert.deepStrictEqual(
+      extractEnvBaseUrlTargets({
+        OPENAI_BASE_URL: "http://gateway.example.com/v1",
+        CODEX_BASE_URL: "https://[::1]:443/v1",
+      }),
+      [],
+    );
+    assert.deepStrictEqual(
+      extractEnvBaseUrlTargets({
+        OPENAI_BASE_URL: "https://[::ffff:169.254.169.254]:443/v1",
+        CODEX_BASE_URL: "https://[2606:4700:4700::1111]:8443/v1",
+      }),
+      [{ host: "2606:4700:4700::1111", port: 8443 }],
     );
   });
 
