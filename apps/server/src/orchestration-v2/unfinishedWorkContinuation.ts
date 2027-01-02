@@ -1041,6 +1041,7 @@ export function decideUnfinishedWorkContinuation(input: {
     !continuationTriggerWithoutNewerAuthority;
   const hasLaterAuthorityFollowup =
     isActiveAuthorityMessage && String(latestAuthorityMessage.id) !== initialAssignmentId;
+  const initialAssignmentHeader = /^(?:new\s+assignment|assignment|goal|objective)\s*:/im;
   const initialBriefOrdinaryWork =
     isActiveAuthorityMessage &&
     !hasLaterAuthorityFollowup &&
@@ -1048,20 +1049,23 @@ export function decideUnfinishedWorkContinuation(input: {
     !readOnlyOrSideQuestion &&
     isOrdinaryInitialWorkBriefText(latestAuthorityText);
   const initialBriefAllowsAdmission = initialBriefOrdinaryWork;
+  const initialBriefHasAssignmentHeader =
+    initialBriefOrdinaryWork && initialAssignmentHeader.test(latestAuthorityText);
   const initialBriefTargetsBoundIncrement =
-    initialBriefOrdinaryWork &&
+    initialBriefHasAssignmentHeader &&
     input.increment !== undefined &&
     messageTargetsIncrementOrTasks(latestAuthorityMessage, input.increment.incrementId);
+  const priorAuthorityMessages = hasLaterAuthorityFollowup ? orderedAuthority.slice(0, -1) : [];
+  const hasPriorPositiveWorkAuthority = priorAuthorityMessages.some(
+    (msg) =>
+      isExplicitResumeOrWidenDirective(msg, authorityMemo) ||
+      isNewWorkAssignmentDirective(msg, authorityMemo) ||
+      (isOrdinaryInitialWorkBriefText(msg.text ?? "") &&
+        initialAssignmentHeader.test(msg.text ?? "")),
+  );
   const hasPriorWorkAuthority =
-    hasLaterAuthorityFollowup &&
-    orderedAuthority
-      .slice(0, -1)
-      .some(
-        (msg) =>
-          isExplicitResumeOrWidenDirective(msg, authorityMemo) ||
-          isNewWorkAssignmentDirective(msg, authorityMemo) ||
-          isOrdinaryInitialWorkBriefText(msg.text ?? ""),
-      );
+    hasPriorPositiveWorkAuthority ||
+    priorAuthorityMessages.some((msg) => isOrdinaryInitialWorkBriefText(msg.text ?? ""));
   const latestIsPureAckFollowup =
     hasPriorWorkAuthority &&
     !blocksIncrementFromPriorStop &&
@@ -1073,16 +1077,18 @@ export function decideUnfinishedWorkContinuation(input: {
     latestAuthorityMessage !== undefined &&
     isInformationalNoteFollowupText(latestAuthorityText, { skipStopCheck: true });
   const latestIsPassiveWorkFollowup = latestIsPureAckFollowup || latestIsInformationalFollowup;
+  const latestIsPassiveIncrementFollowup =
+    hasPriorPositiveWorkAuthority && latestIsPassiveWorkFollowup;
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress &&
     !latestIsWorkOrResumeDirective &&
     !initialBriefTargetsBoundIncrement &&
-    !latestIsPassiveWorkFollowup;
+    !latestIsPassiveIncrementFollowup;
   const authorityBlocksIncrement =
     isActiveAuthorityMessage &&
     !latestIsWorkOrResumeDirective &&
     !initialBriefTargetsBoundIncrement &&
-    !latestIsPassiveWorkFollowup &&
+    !latestIsPassiveIncrementFollowup &&
     !(hasLaterAuthorityFollowup && latestIsSteeringFollowup && completedRunHasWorkProgress);
   const activeIncrementIds = new Set<string>();
   const boundIncNum = boundIncrementNumber(input.increment?.incrementId);
@@ -1153,8 +1159,10 @@ export function decideUnfinishedWorkContinuation(input: {
     isPersonSideQuestion(triggerMessage, input.allTurnItems);
   if (
     admission.matched &&
-    (((!nonDirectiveWithoutWorkProgress || initialBriefAllowsAdmission) &&
-      (!authorityBlocksIncrement || initialBriefAllowsAdmission) &&
+    (((!nonDirectiveWithoutWorkProgress ||
+      initialBriefAllowsAdmission ||
+      latestIsPassiveWorkFollowup) &&
+      (!authorityBlocksIncrement || initialBriefAllowsAdmission || latestIsPassiveWorkFollowup) &&
       !scopedIncrementSatisfied) ||
       sideQuestionAllowsExplicitStop)
   ) {

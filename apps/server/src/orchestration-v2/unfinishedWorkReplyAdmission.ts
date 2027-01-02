@@ -134,6 +134,9 @@ const PAST_FIX_OR_UI_STATE_SENTENCE =
 const USER_DECISION_OR_APPROVAL_NEEDED = new RegExp(
   [
     "\\b(?:needs?|requires?|waiting\\s+(?:on|for)|blocked\\s+(?:on|by))\\s+(?:your|the\\s+user(?:'s)?|a\\s+human|manual)\\b|",
+    "\\b(?:needs?|requires?)\\s+(?:you|the\\s+user|the\\s+owner|a\\s+human)\\s+to\\b|",
+    "\\b(?:left|leaving)\\b[^.!?\\n]{0,50}\\bfor\\s+(?:you|the\\s+user|the\\s+owner|a\\s+human)\\s+to\\s+(?:decide|choose|pick|approve|confirm|review|sign\\s+in|log\\s+in|unlock|handle|complete|finish|enter|provide)\\b|",
+    "\\b(?:is|are|remains?)\\s+up\\s+to\\s+(?:you|the\\s+user|the\\s+owner)\\b|",
     "\\b(?:needs?|requires?)\\s+(?:a\\s+|an\\s+|your\\s+)?(?:(?:explicit|final|product|pricing|design|user|human)\\s+)?(?:decision|choice|call|ruling|confirmation|sign[- ]?off|approval|input|answer|direction)\\b|",
     "\\b(?:reply|respond|answer)\\s+with\\b|",
     "\\b(?:awaiting|pending)\\s+your\\s+(?:approval|review|sign[- ]?off|confirmation|decision|input|answer|reply|go-?ahead|feedback)\\b|",
@@ -171,6 +174,27 @@ function isRoutineContinuePermissionQuestion(sentence: string): boolean {
   return ROUTINE_CONTINUE_PERMISSION_QUESTION.test(sentence);
 }
 
+const NAMED_PERSON_DECISION_OR_ACTION_NEEDED = new RegExp(
+  [
+    "\\b(?:[Nn]eeds?|[Rr]equires?)\\s+(?!(?:I|You|We|They|It|This|That|These|Those|The|A|An|All|Any|Both|Each|Every|More|Most|Some|Now|Here|There|Your|My|Our|Persi|Studio|SpecWeave|Safari|Chrome|Firefox|Edge|Windows|Linux|Mac|MacBook|Android|React|Node|TypeScript|JavaScript|Python|Rust|Docker|Kubernetes|GitHub|GitLab|Stripe|Paddle|Google|Apple|Cloudflare|Hetzner|Clerk|Postgres|PostgreSQL|SQLite|Redis|CI|PR|API|UI|DB|SQL|Server|Client|App|Web|Desktop|Mobile|Agent|Worker|Claude|Codex|Opus|Sonnet|Gemini|Antigravity|Copilot|Test|Tests|Build|Lint|Check|Checks)\\b)[A-Z][a-z]{1,24}\\s+to\\b|",
+    "\\b(?:[Ll]eft|[Ll]eaving)\\b[^.!?\\n]{0,50}\\bfor\\s+(?!(?:I|You|We|They|It|This|That|These|Those|The|A|An|All|Any|Both|Each|Every|More|Most|Some|Now|Today|Tomorrow|Later|Next|Here|There|Phase|Task|Step|Chapter|Section|Part|Increment|Release|Staging|Prod|Production|Dev|Test|Local|Server|Client|Web|Desktop|Mobile|App|Persi|Studio|SpecWeave|Safari|Chrome|Firefox|Edge|Windows|Linux|Mac|MacBook|Android|React|Node|TypeScript|JavaScript|Python|Rust|Docker|Kubernetes|GitHub|GitLab|Stripe|Paddle|Google|Apple|Cloudflare|Hetzner|Clerk|Postgres|PostgreSQL|SQLite|Redis)\\b)[A-Z][a-z]{1,24}\\s+to\\s+(?:decide|choose|pick|approve|confirm|review|sign\\s+in|log\\s+in|unlock|handle|complete|finish|enter|provide)\\b",
+  ].join(""),
+  "gu",
+);
+
+function hasUnnegatedUserDecisionMatch(sentence: string, pattern: RegExp): boolean {
+  pattern.lastIndex = 0;
+  for (const match of sentence.matchAll(pattern)) {
+    const matchStart = match.index ?? 0;
+    const prefix = sentence.slice(0, matchStart);
+    const suffix = sentence.slice(matchStart + match[0].length);
+    if (!USER_NEED_PRIOR_NEGATOR.test(prefix) && !USER_NEED_TRAILING_NEGATOR.test(suffix)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function replyAsksUserOrNeedsApproval(cleaned: string): boolean {
   const sentences = cleaned
     .split(/(?<=[.!?])\s+|\n+/u)
@@ -181,16 +205,10 @@ export function replyAsksUserOrNeedsApproval(cleaned: string): boolean {
     if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) return false;
     if (isRoutineContinuePermissionQuestion(sentence)) return false;
     if (sentence.endsWith("?")) return true;
-    USER_DECISION_OR_APPROVAL_NEEDED.lastIndex = 0;
-    for (const match of sentence.matchAll(USER_DECISION_OR_APPROVAL_NEEDED)) {
-      const matchStart = match.index ?? 0;
-      const prefix = sentence.slice(0, matchStart);
-      const suffix = sentence.slice(matchStart + match[0].length);
-      if (!USER_NEED_PRIOR_NEGATOR.test(prefix) && !USER_NEED_TRAILING_NEGATOR.test(suffix)) {
-        return true;
-      }
-    }
-    return false;
+    return (
+      hasUnnegatedUserDecisionMatch(sentence, USER_DECISION_OR_APPROVAL_NEEDED) ||
+      hasUnnegatedUserDecisionMatch(sentence, NAMED_PERSON_DECISION_OR_ACTION_NEEDED)
+    );
   });
 }
 
@@ -243,6 +261,7 @@ const HARD_EXTERNAL_BLOCKER = new RegExp(
     `${RATE_OR_USAGE_LIMIT_FAILURE_SOURCE}|quota\\s+(?:exceeded|exhausted|reached)|`,
     "service\\s+(?:outage|unavailable|down)|api\\s+(?:is\\s+)?(?:down|unavailable|outage|unreachable)|",
     "network\\s+(?:error|outage|unreachable)|",
+    "(?:(?:the|your|my|[a-z0-9_-]+'s)\\s+)?(?:mac|macbook|imac|iphone|ipad|phone|device|machine|screen|laptop|keychain|vault|1password|authy)\\s+(?:is|was|remains?)\\s+(?:locked|asleep|sleeping|offline|unreachable|unavailable)|",
     "blocked\\s+(?:by|on)\\b|blocked\\s*[:\\u2014\\u2013-]|",
     "(?:is|are|remains?|still)\\s+blocked(?=\\s*(?:$|[.,!?:;\\u2014\\u2013-]|\\b(?:because|since|due\\s+to|without|with\\s+no|waiting|pending|until)\\b))|",
     "(?:no|without|lacks?|lacking|missing)\\s+(?:[a-z0-9_-]+\\s+){0,2}(?:access\\s+to|permissions?\\s+(?:for|to)|credentials?\\s+(?:for|to))|",

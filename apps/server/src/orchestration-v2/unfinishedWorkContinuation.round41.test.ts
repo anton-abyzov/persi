@@ -876,3 +876,156 @@ describe("decideUnfinishedWorkContinuation (review round 44)", () => {
     }
   });
 });
+
+describe("decideUnfinishedWorkContinuation (review round 45)", () => {
+  it("fails closed when an initial message naming the bound increment is discussion, plan-only, no-code, or unrecognized", () => {
+    const blockedInitials = [
+      "Do not write code. Help me think through increment 2143.",
+      "Discuss the design of increment 2143 with me, no coding",
+      "Implement increment 2143 in plan-only mode",
+      "Let us discuss increment 2143",
+      "Brainstorm options for increment 2143",
+      "Random notes on increment 2143",
+    ];
+    for (const prompt of blockedInitials) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", prompt, "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: twoTaskIncrement("done", "planned"),
+          completedRunId: "run-1",
+          completedRunTurnItems: [],
+          completedAssistantText: "Here are my thoughts on the approach. The design looks sound.",
+          defersToParent: false,
+        }),
+        `initial: ${prompt}`,
+      ).toBeNull();
+
+      // A passive follow-up ("Thanks") after a non-directive initial message also stays closed.
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", prompt, "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", "Thanks", "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          increment: twoTaskIncrement("done", "planned"),
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "You are welcome.",
+          defersToParent: false,
+        }),
+        `after thanks: ${prompt}`,
+      ).toBeNull();
+    }
+
+    // Positive directives and explicit assignment/goal headers still continue the bound increment.
+    for (const allowed of [
+      "Implement increment 2143.",
+      "/sw-do 2143",
+      "Goal: increment 2143 end-to-end delivery.",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", allowed, "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: twoTaskIncrement("done", "planned"),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done.",
+        defersToParent: false,
+      });
+      expect(decision?.kind, `allowed: ${allowed}`).toBe("increment");
+    }
+  });
+
+  it("stops increment continuation when the reply waits on the user, a named person, or a locked device", () => {
+    const blockedReplies = [
+      "T-01 is done. T-02 needs you to sign in to Apple.",
+      "T-02 requires you to choose a price.",
+      "I left T-02 for you to decide.",
+      "I could not finish T-02 because the Mac is locked.",
+      "T-02 needs Anton to sign in to Apple.",
+      "I left T-02 for Anton to decide.",
+      "T-02 is up to you to decide.",
+    ];
+    for (const reply of blockedReplies) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: twoTaskIncrement("done", "planned"),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: reply,
+          defersToParent: false,
+        }),
+        reply,
+      ).toBeNull();
+    }
+
+    // Negated or technical non-person phrasing still continues.
+    for (const unblocked of [
+      "T-01 is done. Nothing needs you to sign in.",
+      "T-01 is done. The parser needs Node to run.",
+      "Fixed the bug where the app crashed when the Mac is locked.",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: twoTaskIncrement("done", "planned"),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: unblocked,
+        defersToParent: false,
+      });
+      expect(decision?.kind, unblocked).toBe("increment");
+    }
+  });
+
+  it("holds conditional resume phrases like Resume, but only after CI is green", () => {
+    for (const phrase of [
+      "Resume, but only after CI is green",
+      "Continue, but only once tests pass",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", phrase, "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          increment: twoTaskIncrement("done", "planned"),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Understood, waiting for CI.",
+          defersToParent: false,
+        }),
+        phrase,
+      ).toBeNull();
+    }
+  });
+});

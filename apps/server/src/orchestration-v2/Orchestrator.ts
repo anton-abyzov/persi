@@ -15331,8 +15331,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               return "none" as const;
             }
             const previousCompletedRun = records.runs
-              .filter((run) => run.status === "completed" && run.ordinal < completedRun.ordinal)
-              .toSorted((left, right) => right.ordinal - left.ordinal)[0];
+              .filter((run) => run.status === "completed" && runRanAfter(completedRun, run))
+              .toSorted((left, right) =>
+                runRanAfter(left, right) ? -1 : runRanAfter(right, left) ? 1 : 0,
+              )[0];
             const recentRunIds: RunId[] = previousCompletedRun
               ? [completedRunId, previousCompletedRun.id]
               : [completedRunId];
