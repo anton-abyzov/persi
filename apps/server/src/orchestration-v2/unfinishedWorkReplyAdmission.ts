@@ -157,8 +157,17 @@ export function replyAsksUserOrNeedsApproval(cleaned: string): boolean {
 const THIRD_PARTY_POSSESSIVE_SUBJECT =
   /(?:^|[;:,]\s*|\band\s+|\bbut\s+|\bwhile\s+)(?!(?:It|That|There|Here|What|Who|Where|When|This|Let|Everything|Nothing|Something|Everyone|Anyone|Someone)'s\b)[A-Z][a-z]{1,24}'s\s+/u;
 
-const BLOCKED_OR_EXTERNAL_FAILURE_CAUSE =
-  /\b(?:credits?\s+(?:ran\s+out|exhausted|depleted)|out\s+of\s+(?:credits?|quota|tokens?)|usage\s+limit|rate\s+limit(?:ed)?|quota\s+(?:exceeded|exhausted|reached)|(?:http\s+(?:error\s+)?|status(?:\s+code)?\s+|returns?\s+|returned\s+|failing\s+with\s+|failed\s+with\s+|got\s+(?:an?\s+)?|received\s+(?:an?\s+)?|hit\s+(?:an?\s+)?|throwing\s+|threw\s+)(?:401|403|404|429|500|502|503|504)\b|unauthorized|forbidden|permission\s+denied|access\s+denied|service\s+(?:outage|unavailable|down)|api\s+(?:is\s+)?(?:down|unavailable|outage|unreachable)|network\s+(?:error|outage|unreachable)|blocked\s+(?:by|on)\b)/iu;
+const AUTH_OR_LICENSE_BLOCKER_SOURCE = [
+  "(?:cannot|can't|couldn't|could\\s+not|unable\\s+to|failed\\s+to)\\s+(?:log\\s+in|sign\\s+in|authenticate|unlock\\b)",
+  "(?:(?:a|an|the|your|my|user|human|manual)\\s+)?(?:[a-z0-9_-]+\\s+){0,2}(?:password|passcode|passkey|login|sign[- ]?in|2fa(?:\\s+code)?|mfa(?:\\s+code)?|otp(?:\\s+code)?|(?:verification|auth(?:entication)?|security|one[- ]?time|sms|totp|two[- ]?factor|login|sign[- ]?in|access|unlock)\\s+code|api\\s+key|access\\s+token|auth\\s+token|refresh\\s+token|session\\s+token|secret(?:\\s+key)?|credentials?|licen[cs]e(?:\\s+key)?|subscription|certificate|cert)\\s+(?:(?:is|are|was|were|has|have)\\s+)?(?:required|needed|missing|expired|invalid|revoked|not\\s+(?:set|configured|provided|found|valid))",
+  "(?:(?:a|an|the|your|my)\\s+)?(?:[a-z0-9_-]+\\s+){0,2}(?:licen[cs]e(?:\\s+key)?|api\\s+key|access\\s+token|auth\\s+token|refresh\\s+token|session(?:\\s+token)?|token|credentials?|secret(?:\\s+key)?|subscription|certificate|cert)\\s+(?:has\\s+)?expired",
+  "(?:expired|missing|revoked)\\s+(?:[a-z0-9_-]+\\s+){0,2}(?:licen[cs]e(?:\\s+key)?|api\\s+key|access\\s+token|auth\\s+token|credentials?|password|passcode|secret(?:\\s+key)?|certificate)",
+].join("|");
+
+const BLOCKED_OR_EXTERNAL_FAILURE_CAUSE = new RegExp(
+  `\\b(?:credits?\\s+(?:ran\\s+out|exhausted|depleted)|out\\s+of\\s+(?:credits?|quota|tokens?)|usage\\s+limit|rate\\s+limit(?:ed)?|quota\\s+(?:exceeded|exhausted|reached)|(?:http\\s+(?:error\\s+)?|status(?:\\s+code)?\\s+|returns?\\s+|returned\\s+|failing\\s+with\\s+|failed\\s+with\\s+|got\\s+(?:an?\\s+)?|received\\s+(?:an?\\s+)?|hit\\s+(?:an?\\s+)?|throwing\\s+|threw\\s+)(?:401|403|404|429|500|502|503|504)\\b|unauthorized|forbidden|permission\\s+denied|access\\s+denied|service\\s+(?:outage|unavailable|down)|api\\s+(?:is\\s+)?(?:down|unavailable|outage|unreachable)|network\\s+(?:error|outage|unreachable)|blocked\\s+(?:by|on)\\b|${AUTH_OR_LICENSE_BLOCKER_SOURCE})\\b`,
+  "iu",
+);
 
 const REPORTED_SOURCE_STATEMENT =
   /\b(?:the\s+)?(?:docs?|documentation|spec|readme|comment|issue|ticket|pr|error|warning|log|message|upstream|changelog|manual|guide)\s+(?:says?|states?|notes?|mentions?|claims?|warns?|indicates?|reports?|shows?)\s+(?:that\s+)?/iu;
@@ -192,7 +201,8 @@ const HARD_EXTERNAL_BLOCKER = new RegExp(
     "(?:no|without|lacks?|lacking|missing)\\s+(?:[a-z0-9_-]+\\s+){0,2}(?:access\\s+to|permissions?\\s+(?:for|to)|credentials?\\s+(?:for|to))|",
     "(?:missing|unresolved)\\s+(?:external\\s+|upstream\\s+|user\\s+)?(?:dependency|credentials?|api\\s+key|access\\s+token|secret|permission|access)|",
     "(?:cannot|can't|unable\\s+to)\\s+(?:proceed|continue|complete|finish|run|access|push|deploy|authenticate|connect|reach)\\b[^.!?\\n]{0,60}",
-    "\\b(?:without\\s+(?:your|the\\s+user(?:'s)?|access|credentials?|permission|(?:a\\s+)?(?:[a-z0-9_-]+\\s+){0,2}(?:key|token|secret|credentials?|access))|due\\s+to\\s+(?:missing|no)\\s+(?:access|permission|credentials?)))\\b",
+    "\\b(?:without\\s+(?:your|the\\s+user(?:'s)?|access|credentials?|permission|(?:a\\s+)?(?:[a-z0-9_-]+\\s+){0,2}(?:key|token|secret|credentials?|access))|due\\s+to\\s+(?:missing|no)\\s+(?:access|permission|credentials?))|",
+    `${AUTH_OR_LICENSE_BLOCKER_SOURCE})\\b`,
   ].join(""),
   "giu",
 );
@@ -295,8 +305,12 @@ function hasUnnegatedUnfinishedSentence(
     const prevSentence = index > 0 ? sentences[index - 1]! : "";
     const nextSentence = index + 1 < sentences.length ? sentences[index + 1]! : "";
     if (
-      BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(prevSentence) ||
-      BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(nextSentence)
+      (prevSentence.length > 0 &&
+        !PAST_FIX_OR_UI_STATE_SENTENCE.test(prevSentence) &&
+        BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(prevSentence)) ||
+      (nextSentence.length > 0 &&
+        !PAST_FIX_OR_UI_STATE_SENTENCE.test(nextSentence) &&
+        BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(nextSentence))
     ) {
       continue;
     }
@@ -349,7 +363,8 @@ export function detectUnfinishedWorkAdmission(
     EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned) ||
     WAITING_FOR_NAMED_PERSON.test(cleaned) ||
     REQUESTED_STOP_ACKNOWLEDGMENT.test(cleaned) ||
-    replyAsksUserOrNeedsApproval(cleaned)
+    replyAsksUserOrNeedsApproval(cleaned) ||
+    hasUnnegatedBlockedOrExternalFailure(cleaned)
   ) {
     return { matched: false, preservesPublicationHold: false };
   }

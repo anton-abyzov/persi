@@ -852,4 +852,213 @@ describe("live question cards, multi-line briefs, and conditional stop rules", (
       ).toBeNull();
     }
   });
+
+  it("defers postponed tasks, keeps ordinary follow-ups unblocked, scopes do-not-touch exclusions, and stops on login or expired-license blockers (review round 38)", () => {
+    const threeTaskInc = (): ThreadIncrementProgress =>
+      ({
+        ...activeIncrement(),
+        tasks: [
+          { id: "T-01", title: "Task 1", status: "done", criteria: [], note: null, leased: false },
+          {
+            id: "T-02",
+            title: "Task 2",
+            status: "planned",
+            criteria: [],
+            note: null,
+            leased: false,
+          },
+          {
+            id: "T-03",
+            title: "Task 3",
+            status: "planned",
+            criteria: [],
+            note: null,
+            leased: false,
+          },
+        ],
+      }) as unknown as ThreadIncrementProgress;
+
+    // Finding 1: tasks deferred to later/tomorrow are excluded and fail closed (both as first brief and follow-up),
+    // while "Do T-02 now, T-03 later" continues only T-02.
+    for (const deferred of [
+      "Continue with T-02, T-03 later",
+      "Do T-02, T-03 tomorrow",
+      "Finish T-02 and T-03 later",
+    ]) {
+      expect([...extractAssignedIncrementTaskKeys(deferred)], deferred).toEqual([]);
+      expect([...extractExcludedIncrementTaskKeys(deferred)], deferred).toEqual([
+        "task:2",
+        "task:3",
+      ]);
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", deferred, "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: threeTaskInc(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Noted, deferring T-02 and T-03.",
+          defersToParent: false,
+        }),
+        `initial deferred: ${deferred}`,
+      ).toBeNull();
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", deferred, "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          increment: threeTaskInc(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Noted, deferring T-02 and T-03.",
+          defersToParent: false,
+        }),
+        `followup deferred: ${deferred}`,
+      ).toBeNull();
+    }
+    const splitDeferral = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "Do T-02 now, T-03 later", "2027-01-01T10:05:00.000Z"),
+      ],
+      subagents: [],
+      increment: threeTaskInc(),
+      completedRunId: "run-2",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Started T-02.",
+      defersToParent: false,
+    });
+    expect(splitDeferral?.kind).toBe("increment");
+    if (splitDeferral?.kind === "increment") {
+      expect(splitDeferral.remainingTaskIds).toEqual(["T-02"]);
+    }
+
+    // Finding 2: acknowledgments, go-aheads, early-stop complaints, and additive work keep both
+    // increment and admission continuations active (without lifting a prior Stop).
+    for (const safeFollowup of [
+      "Thanks!",
+      "ok",
+      "Sounds good, go",
+      "Yes please, go for it",
+      "You did not finish",
+      "Also make the logo blue",
+      "Can you also add dark mode?",
+    ]) {
+      const incDecision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z"),
+          personMsg("msg-2", safeFollowup, "2027-01-01T10:05:00.000Z"),
+        ],
+        subagents: [],
+        increment: threeTaskInc(),
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-02 is still open. The work remains unfinished.",
+        defersToParent: false,
+      });
+      expect(incDecision?.kind, `increment followup: ${safeFollowup}`).toBe("increment");
+
+      const admDecision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMsg("msg-1", "Build the landing page", "2027-01-01T10:00:00.000Z"),
+          personMsg("msg-2", safeFollowup, "2027-01-01T10:05:00.000Z"),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-02 is still open. The work remains unfinished.",
+        defersToParent: false,
+      });
+      expect(admDecision?.kind, `admission followup: ${safeFollowup}`).toBe("admission");
+    }
+
+    // Finding 3: "Implement increment 2143. Do not touch T-03." excludes T-03 and continues T-02.
+    const excludeT3 = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [
+        personMsg(
+          "msg-1",
+          "Implement increment 2143. Do not touch T-03.",
+          "2027-01-01T10:00:00.000Z",
+        ),
+      ],
+      subagents: [],
+      increment: threeTaskInc(),
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Completed T-01. T-02 remains unfinished.",
+      defersToParent: false,
+    });
+    expect(excludeT3?.kind).toBe("increment");
+    if (excludeT3?.kind === "increment") {
+      expect(excludeT3.remainingTaskIds).toEqual(["T-02"]);
+    }
+
+    // Finding 5: missing login/password or expired license stops both admission and increment paths.
+    for (const authOrLicenseReply of [
+      "The task is incomplete: I could not log in, a password is required.",
+      "The work remains unfinished because the license key expired.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Build the dashboard", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: authOrLicenseReply,
+          defersToParent: false,
+        }),
+        `admission blocker: ${authOrLicenseReply}`,
+      ).toBeNull();
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: threeTaskInc(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: authOrLicenseReply,
+          defersToParent: false,
+        }),
+        `increment blocker: ${authOrLicenseReply}`,
+      ).toBeNull();
+    }
+  });
 });

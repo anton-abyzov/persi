@@ -58,6 +58,7 @@ import {
   isNewWorkAssignmentText,
   isOrdinaryInitialWorkBriefText,
   isPlanOrDocOnlyEditText,
+  isPureAcknowledgmentText,
   isReadOnlyLimitText,
   isSideQuestionText,
   isSteeringFollowupText,
@@ -282,6 +283,7 @@ function resolveActiveStopOrScopeLimit(
       const isRecognizedSafeFollowup =
         isSteeringFollowupText(text, { skipStopCheck: true }) ||
         isBareAffirmativeGoAheadText(text, { skipStopCheck: true }) ||
+        isPureAcknowledgmentText(text) ||
         isSideQuestionText(text) ||
         isExplicitLiftPublicationHoldText(text) ||
         textMemo.pubHold(text).hasPublicationHold ||
@@ -1040,14 +1042,31 @@ export function decideUnfinishedWorkContinuation(input: {
     initialBriefAllowsAdmission &&
     input.increment !== undefined &&
     messageTargetsIncrementOrTasks(latestAuthorityMessage, input.increment.incrementId);
+  const hasPriorWorkAuthority =
+    hasLaterAuthorityFollowup &&
+    orderedAuthority
+      .slice(0, -1)
+      .some(
+        (msg) =>
+          isExplicitResumeOrWidenDirective(msg, authorityMemo) ||
+          isNewWorkAssignmentDirective(msg, authorityMemo) ||
+          isOrdinaryInitialWorkBriefText(msg.text ?? ""),
+      );
+  const latestIsPureAckFollowup =
+    hasPriorWorkAuthority &&
+    !blocksIncrementFromPriorStop &&
+    latestAuthorityMessage !== undefined &&
+    isPureAcknowledgmentText(latestAuthorityText);
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress &&
     !latestIsWorkOrResumeDirective &&
-    !initialBriefTargetsBoundIncrement;
+    !initialBriefTargetsBoundIncrement &&
+    !latestIsPureAckFollowup;
   const authorityBlocksIncrement =
     isActiveAuthorityMessage &&
     !latestIsWorkOrResumeDirective &&
     !initialBriefTargetsBoundIncrement &&
+    !latestIsPureAckFollowup &&
     !(hasLaterAuthorityFollowup && latestIsSteeringFollowup && completedRunHasWorkProgress);
   const activeIncrementIds = new Set<string>();
   const boundIncNum = boundIncrementNumber(input.increment?.incrementId);

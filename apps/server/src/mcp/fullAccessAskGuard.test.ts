@@ -1239,5 +1239,18 @@ describe("fullAccessAskRefusal", () => {
         `expected ordinary_computer_use refusal for: ${localComputerUse}`,
       ).toBe("ordinary_computer_use");
     }
+
+    // Round 38: ordinal and numbered review-round cards and verbless cap-reached context are refused.
+    for (const reviewRoundCard of [
+      "Should I run review round 4?",
+      "Do you want me to start review round 3?",
+      "Run a third round of review?",
+      "Review cap reached. Run one more review?",
+    ]) {
+      expect(
+        ask(reviewRoundCard, [{ label: "Yes" }, { label: "No" }])?.category,
+        `expected process_step_approval refusal for: ${reviewRoundCard}`,
+      ).toBe("process_step_approval");
+    }
   });
 });

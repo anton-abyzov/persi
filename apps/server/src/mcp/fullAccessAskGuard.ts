@@ -133,7 +133,7 @@ const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
     ].join(""),
     "i",
   ),
-  /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|one\s+more|extra|confirmation)\s+review(?!\s+(?:passed|succeeded|finished|completed|is\s+green)\b)|re-?review|review\s+(?:round|cap|pass)|round\s+\d+\b[^.!?\n]{0,30}\breview|run\s+(?:a\s+|the\s+|another\s+|one\s+more\s+)?review)\b/i,
+  /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|one\s+more|extra|confirmation)\s+review(?!\s+(?:passed|succeeded|finished|completed|is\s+green)\b)|re-?review|review\s+(?:round|cap|pass)(?:\s+#?\d+)?|(?:(?:another|one\s+more|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|extra|final|next)\s+)?round(?:\s+#?\d+)?\s+of\s+(?:(?:code|pr|pull\s+request|adversarial|independent|final)\s+)?review|round\s+\d+\b[^.!?\n]{0,30}\breview|run\s+(?:a\s+|the\s+|another\s+|one\s+more\s+)?review)\b/i,
   new RegExp(
     [
       "\\b(?:re-?scan|re-?run|retry|run|execute)\\b",
@@ -344,7 +344,7 @@ function splitSentences(text: string): ReadonlyArray<string> {
 const ALLOWED_ROUTINE_STEP_TAIL = new RegExp(
   [
     "^(?:",
-    "(?:suite|pass|round|run|checks?|tests?|now|again|today|here|first|next|please|locally|only|yet|",
+    "(?:suite|pass(?:\\s+#?\\d+)?|round(?:\\s+#?\\d+)?|run|checks?|tests?|now|again|today|here|first|next|please|locally|only|yet|",
     "(?:on|in|for|of)\\s+(?:(?:the|this|that|our|my)\\s+)?",
     "(?:pr(?:\\s*#?\\d+)?|pull\\s+request(?:\\s*#?\\d+)?|branch|increment(?:\\s+#?\\d{4}[a-z]?(?:-[a-z0-9-]+)?)?|commit|fix|change|changes|task|worktree|repo|repository|git\\s+config|m\\d+|local(?:host)?)(?:\\s*:\\s*(?:run\\s+it|proceed|go\\s+ahead))?|",
     "to\\s+(?:open|create|update)\\s+(?:a\\s+|the\\s+|this\\s+)?(?:pr|pull\\s+request)|",
@@ -466,7 +466,7 @@ const SCOPE_OR_PRODUCT_DECISION_QUALIFIER =
 
 const KNOWN_HARMLESS_RERUN_CONTEXT = new RegExp(
   [
-    "^(?:(?:the\\s+)?(?:review\\s+)?cap(?:\\s+of\\s+\\d+)?\\s+(?:is|was|has\\s+been)\\s+reached|",
+    "^(?:(?:the\\s+)?(?:review\\s+)?cap(?:\\s+of\\s+\\d+)?\\s+(?:(?:is|was|has\\s+been)\\s+)?(?:reached|hit)|",
     "round\\s+(?:one|two|three|four|five|\\d+)\\s+found\\s+(?:a\\s+|an\\s+|one\\s+|two\\s+|three\\s+|\\d+\\s+)?",
     "(?:minor\\s+|medium\\s+|low\\s+)?(?:issues?|findings?|nits?)|",
     "(?:one|a|\\d+)\\s+tests?\\s+(?:failed|errored)\\s+(?:from|due\\s+to|with)\\s+(?:a\\s+)?(?:timeout|flake|flaky)|",
