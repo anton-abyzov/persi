@@ -46,7 +46,7 @@ import { useStudioFleet } from "../../studio/fleet";
 import { workerMachineChoices, workerMachinesPatch } from "../../studio/fleetWorkers";
 import { ProjectWorkerMachines } from "./ProjectWorkerMachines";
 import { useMachineNicknames } from "../../studio/machineNickname";
-import { useT } from "../../i18n";
+import { useT, useTx } from "../../i18n";
 import { useNavigate } from "@tanstack/react-router";
 import { ProjectModels } from "./ProjectModels";
 import { ProjectModelsTab } from "./ProjectModelsTab";
@@ -229,6 +229,7 @@ export function ProjectWorkspaceSettings({
   // Persi calls its threads topics, and itself Persi where a project says the coordinator.
   const say = paneWords(personal);
   const tr = useT();
+  const tx = useTx();
   const [goal, setGoal] = useState(snapshot.settings.goal);
   const [instructions, setInstructions] = useState(snapshot.settings.instructions);
   const [coordinator, setCoordinator] = useState<ModelSelection | null>(
@@ -689,7 +690,8 @@ export function ProjectWorkspaceSettings({
                   </label>
                   {machineAutoResumes ? (
                     <p id={`${countId}-auto-resume`} className="project-muted">
-                      {tr("limit.project.global")}
+                      {tr("limit.project.global")}{" "}
+                      {tx("Change it in Settings > Projects > Threads.")}
                     </p>
                   ) : null}
                   <p className="project-muted">
