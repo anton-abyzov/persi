@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The agent eval reader runs as a plain Node script.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeUrl from "node:url";
+import * as NodeURL from "node:url";
 
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { currentCliName } from "../cli/cliName.ts";
@@ -158,6 +158,14 @@ describe("buildRuntimeInstructions", () => {
         .trim()
         .split(/\s+/).length,
     ).toBeLessThan(60);
+  });
+
+  it("bounds temporary capture without loosening login or browser policy", () => {
+    const policy = buildRuntimeInstructions({ harness: "Codex", fullAccessDecisions: true });
+    expect(policy).toContain("Recheck pending shots after each take");
+    expect(policy).toContain("Revoke immediately on Stop, expiry, failure or scope change");
+    expect(policy).toContain("New sign-ins, changed credentials or permissions");
+    expect(policy).toContain("Never fall back to a visible browser");
   });
 
   it("sends media generation and long renders to a connected server, in a short block", () => {
@@ -366,13 +374,14 @@ describe("buildRuntimeInstructions", () => {
     // The render lane of the heavy-check gate added about 18 (2043, December 25, 2026): 6,668.
     // The blockers-below-linked-report sentence added about 15 (December 26, 2026): 6,738.
     // The link forms and the keep-linked-files sentence added about 40 (2110, December 29, 2026): 6,880.
+    // Bound temporary recording sessions and reconcile late shots (2150).
     for (const responseStyle of ["concise", "detailed"] as const) {
       const instructions = buildRuntimeInstructions({
         harness: "Claude Code",
         model: "claude-opus-5-5",
         responseStyle,
       });
-      expect(instructions.length).toBeLessThanOrEqual(6_880);
+      expect(instructions.length).toBeLessThanOrEqual(7_178);
     }
   });
 
@@ -457,7 +466,7 @@ it("names deleting a cloud project or account where an agent asks and where it c
 // buildRuntimeInstructions must be added to runtimeInstructions in lib.mjs.
 it("the agent eval reads the same text a Full access Claude thread receives", () => {
   const lib = new URL("../../../../scripts/studio-agent-eval/lib.mjs", import.meta.url);
-  const source = NodeUrl.fileURLToPath(new URL("./RuntimeInstructions.ts", import.meta.url));
+  const source = NodeURL.fileURLToPath(new URL("./RuntimeInstructions.ts", import.meta.url));
   vi.stubEnv("STUDIO_CLI_NAME", "persi");
   onTestFinished(() => void vi.unstubAllEnvs());
   const fromEval = (decisions: boolean) =>

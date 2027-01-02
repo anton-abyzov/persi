@@ -1,3 +1,4 @@
+import { settledChatQuestion } from "./settledChatQuestion.ts";
 import { invalidatesDeferredResolution } from "./DeferredThreadResolution.ts";
 import {
   CommandId,
@@ -420,6 +421,7 @@ const layerBase: Layer.Layer<
     // this command settles that is still open now and that the command does
     // not already update.
     const settleArtifactsLeftOpenBySettledRequests = (
+      commandType: string,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
     ) =>
       Effect.gen(function* () {
@@ -437,6 +439,19 @@ const layerBase: Layer.Layer<
               }),
             );
           if (context.request === undefined) continue;
+          // A response may have been planned before a concurrent checkpoint
+          // retired this question. Reject only a submitted response. Stop and
+          // Resolve can carry their own system declines in a larger batch.
+          if (
+            commandType === "runtime-request.respond" &&
+            context.request.kind === "user_input" &&
+            context.request.responseCapability.type === "message" &&
+            context.request.status === "expired" &&
+            context.request.id.startsWith("ask-user:") &&
+            event.payload.status === "resolved"
+          ) {
+            return yield* new CommitPreconditionRefused({ message: "This question has expired." });
+          }
           const { status, completedAt } = settledRequestOutcome(event.payload, event.occurredAt);
           const base = {
             threadId: event.threadId,
@@ -498,11 +513,11 @@ const layerBase: Layer.Layer<
           const threadEvents = events.filter((event) => event.threadId === threadId);
           const created = threadEvents.find((event) => event.type === "thread.created");
           const storedThread =
-            (yield* projectionStore
-              .getThread(threadId)
-              .pipe(
-                Effect.catchTag("ProjectionStoreThreadNotFoundError", () => Effect.succeed(null)),
-              )) ?? (created?.type === "thread.created" ? created.payload : null);
+            (yield* projectionStore.getThread(threadId).pipe(
+              Effect.catchTags({
+                ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+              }),
+            )) ?? (created?.type === "thread.created" ? created.payload : null);
           if (storedThread === null) continue;
           const intent = storedThread.deferredResolution;
           if (
@@ -613,11 +628,11 @@ const layerBase: Layer.Layer<
           }
           const incoming = event.payload.deferredResolution;
           if (!canonical.has(event.threadId)) {
-            const thread = yield* projectionStore
-              .getThread(event.threadId)
-              .pipe(
-                Effect.catchTag("ProjectionStoreThreadNotFoundError", () => Effect.succeed(null)),
-              );
+            const thread = yield* projectionStore.getThread(event.threadId).pipe(
+              Effect.catchTags({
+                ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+              }),
+            );
             canonical.set(event.threadId, thread?.deferredResolution ?? null);
           }
           const current = canonical.get(event.threadId) ?? null;
@@ -937,8 +952,12 @@ const layerBase: Layer.Layer<
             ];
             effectsForCommit = [];
           }
+          if (input.commandType === "checkpoint.capture") {
+            const expired = yield* settledChatQuestion(sql, projectionStore, eventsForCommit);
+            if (expired) eventsForCommit = [...eventsForCommit, expired];
+          }
           const normalized = yield* normalizeEvents(
-            yield* settleArtifactsLeftOpenBySettledRequests(eventsForCommit),
+            yield* settleArtifactsLeftOpenBySettledRequests(input.commandType, eventsForCommit),
             input.commandType === "thread.deferred-resolution.request" &&
               input.expectedThreadSequence !== undefined,
           );

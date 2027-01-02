@@ -11,6 +11,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RuntimeRequestId,
+  ProviderSessionId,
   ThreadId,
   TurnItemId,
   type UserInputAttachments,
@@ -21,6 +22,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as TestClock from "effect/testing/TestClock";
+import { runtimeRequestWasAnswered } from "@specweave-studio/shared/projectAttention";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type { ProviderAdapterV2Shape } from "./ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -461,5 +465,344 @@ it.effect("an answer refused before its card was ready goes through when resent"
       replies.map((message) => message.text),
       ["Tall"],
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+const consentQuestion: UserInputQuestion = {
+  id: "q1",
+  header: "Recording",
+  question: "On M5, may I open one temporary read-only session?",
+  options: [
+    { label: "Allow one session", description: "Revoke after recording" },
+    { label: "Use existing clips", description: "No new session" },
+  ],
+  allowCustomAnswer: true,
+};
+
+const reportAfterChat = (name: string, report = "Finished.\n\nAll decisions resolved.") =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const questions = name === "mixed" ? [consentQuestion, layoutQuestion] : [consentQuestion];
+    const fixture = yield* askUser(
+      name,
+      questions,
+      undefined,
+      name === "protected" ? RuntimeRequestId.make("project-action:example") : undefined,
+    );
+    const { orchestrator, projections, threadId } = fixture;
+    if (name === "secret" || name === "access") {
+      // These prompts live in turn items, not the runtime requests table.
+      const { item } = yield* projections.getRuntimeResponseContext(threadId, fixture.requestId);
+      assert.ok(item?.type === "user_input_request");
+      const fields =
+        name === "secret"
+          ? {
+              type: "secret_request" as const,
+              label: "Secret",
+              secretStatus: "pending" as const,
+            }
+          : {
+              type: "access_request" as const,
+              accessTitle: "Access",
+              accessStatus: "pending" as const,
+              subjects: [
+                { kind: "app" as const, key: "app:example", label: "Example", detail: "Read" },
+              ],
+            };
+      yield* projections.apply({
+        type: "turn-item.updated",
+        id: EventId.make(`other:${name}`),
+        threadId,
+        occurredAt: item.updatedAt,
+        payload: {
+          ...item,
+          id: TurnItemId.make(`other:${name}`),
+          ordinal: 2,
+          reason: "Separate approval",
+          ...fields,
+        },
+      });
+    }
+    if (
+      name === "live" ||
+      name === "permission" ||
+      name === "auth_refresh" ||
+      name === "reopened"
+    ) {
+      const original = (yield* projections.getRuntimeRequest(threadId, fixture.requestId))!;
+      yield* projections.apply({
+        type: "runtime-request.updated",
+        id: EventId.make(`protected:${name}`),
+        threadId,
+        occurredAt: original.createdAt,
+        payload: {
+          ...original,
+          ...(name === "live"
+            ? {
+                responseCapability: {
+                  type: "live" as const,
+                  providerSessionId: ProviderSessionId.make("session"),
+                },
+              }
+            : name === "reopened"
+              ? { reopenedFromAskedAt: null }
+              : { kind: name }),
+        },
+      });
+    }
+    if (name === "two-at-reply") yield* askUser("overlap", [consentQuestion], threadId);
+    yield* TestClock.adjust("1 second");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`start:${name}`),
+      threadId,
+      messageId: MessageId.make(`reply:${name}`),
+      text: name === "unrelated" ? "How far along is the edit?" : "YES!",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: name === "relay" ? "agent" : "user",
+      creationSource: name === "relay" ? "mcp" : "web",
+    });
+    const run = (yield* projections.getThreadProjection(threadId)).runs[0]!;
+    yield* TestClock.adjust("1 second");
+    if (name === "settled" || name === "second-person") {
+      // A tool can return while the person’s reply is being processed. A second
+      // human steer, in contrast, leaves the intended question ambiguous.
+      const at = yield* DateTime.now;
+      const result = name === "settled";
+      yield* projections.apply({
+        type: "message.updated",
+        id: EventId.make(`during:${name}`),
+        threadId,
+        occurredAt: at,
+        payload: {
+          createdBy: result ? "agent" : "user",
+          creationSource: result ? "server" : "web",
+          ...(result
+            ? { delegatedCompletion: { parentRunId: run.id, generation: 1, taskIds: [] } }
+            : {}),
+          id: MessageId.make(`during:${name}`),
+          threadId,
+          runId: run.id,
+          nodeId: null,
+          role: "user",
+          text: result ? "A delegated task finished." : "Wait.",
+          attachments: [],
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+        },
+      });
+      yield* TestClock.adjust("1 second");
+    }
+    const now = yield* DateTime.now;
+    if (name === "newer") yield* askUser("another", [consentQuestion], threadId);
+    if (name === "card-first" || name === "two-at-reply") {
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("first:card"),
+        threadId,
+        requestId:
+          name === "two-at-reply" ? RuntimeRequestId.make("ask-user:overlap") : fixture.requestId,
+        answeredBy: { presence: "person", route: "own-app" },
+        answers: { q1: "Use existing clips" },
+      });
+    }
+    yield* projections.apply({
+      type: "message.updated",
+      id: EventId.make(`report:${name}`),
+      threadId,
+      occurredAt: now,
+      payload: {
+        createdBy: "agent",
+        creationSource: "provider",
+        id: MessageId.make(`report:${name}`),
+        threadId,
+        runId: run.id,
+        nodeId: null,
+        role: "assistant",
+        text: name === "still-open" ? "**Blockers:** May I continue?" : report,
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    const complete = sink.commitCommand({
+      commandId: CommandId.make(`checkpoint:${name}`),
+      threadId,
+      commandType: "checkpoint.capture",
+      acceptedAt: now,
+      effects: [],
+      events: [
+        {
+          type: "run.updated",
+          id: EventId.make(`terminal:${name}`),
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            ...run,
+            ...(name === "restart" ? { restartContinuationOfRunId: run.id } : {}),
+            status: name === "stopped" ? "interrupted" : "completed",
+            startedAt: now,
+            completedAt: now,
+          },
+        },
+      ],
+    });
+    yield* complete;
+    yield* complete;
+    return fixture;
+  });
+
+const checkSettledReply = (report: string) =>
+  Effect.gen(function* () {
+    const { projections, orchestrator, threadId, requestId } = yield* reportAfterChat(
+      "settled",
+      report,
+    );
+    const refused = yield* orchestrator
+      .dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("late:grant"),
+        threadId,
+        requestId,
+        answeredBy: { presence: "person", route: "own-app" },
+        answers: { q1: "Allow one session" },
+      })
+      .pipe(Effect.flip);
+    assert.equal(refused._tag, "OrchestratorDispatchError");
+    const projection = yield* projections.getThreadProjection(threadId);
+    const request = projection.runtimeRequests[0]!;
+    assert.equal(request.status, "expired");
+    assert.isFalse(runtimeRequestWasAnswered(request));
+    assert.isUndefined(request.decision);
+    assert.isUndefined(request.answers);
+    assert.equal(projection.nodes.find((n) => n.id === request.nodeId)?.status, "cancelled");
+    assert.equal(
+      projection.turnItems.find((i) => i.type === "user_input_request")?.status,
+      "cancelled",
+    );
+    assert.equal(projection.runs.length, 1);
+    assert.equal(projection.messages.filter((m) => m.createdBy === "user").length, 1);
+    // Stale response planned before the checkpoint but committed afterwards.
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const raced = yield* sink
+      .commitCommand({
+        commandId: CommandId.make("stale:reply"),
+        threadId,
+        commandType: "runtime-request.respond",
+        acceptedAt: now,
+        effects: [],
+        events: [
+          {
+            type: "runtime-request.updated",
+            id: EventId.make("stale:resolved"),
+            threadId,
+            occurredAt: now,
+            payload: { ...request, status: "resolved", answers: { q1: "Allow one session" } },
+          },
+        ],
+      })
+      .pipe(Effect.flip);
+    assert.instanceOf(raced.cause, EventSink.CommitPreconditionRefused);
+    assert.equal((yield* projections.getRuntimeRequest(threadId, requestId))?.status, "expired");
+    yield* askUser("fresh", [consentQuestion], threadId);
+    assert.equal(
+      (yield* projections.getRuntimeRequest(threadId, RuntimeRequestId.make("ask-user:fresh")))
+        ?.status,
+      "pending",
+    );
+  }).pipe(Effect.provide(layerTest));
+
+it.effect.each([
+  "All decisions resolved.",
+  "**All decisions resolved.**",
+  "**All decisions resolved**.",
+  "__All decisions resolved__",
+])("retires the answered card without authorizing a second turn for %s", (footer) =>
+  checkSettledReply(`Finished.\n\n${footer}`),
+);
+
+it.effect.each([
+  "**Blockers:** May I continue?\n\n**All decisions resolved.**",
+  "Finished.\n\n**All decisions resolved.__",
+  "Finished.\n\n> **All decisions resolved.**",
+  "Finished.\n\n**All decisions resolved.** Except one.",
+])("keeps the card pending for an ambiguous report %s", (report) =>
+  Effect.gen(function* () {
+    const { projections, threadId, requestId } = yield* reportAfterChat("settled", report);
+    assert.equal((yield* projections.getRuntimeRequest(threadId, requestId))?.status, "pending");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  "relay",
+  "unrelated",
+  "mixed",
+  "protected",
+  "stopped",
+  "still-open",
+  "newer",
+  "card-first",
+  "live",
+  "permission",
+  "auth_refresh",
+  "reopened",
+  "restart",
+  "secret",
+  "access",
+  "second-person",
+  "two-at-reply",
+])("preserves a question or its original answer for %s", (name) =>
+  Effect.gen(function* () {
+    const { projections, threadId, requestId } = yield* reportAfterChat(name);
+    const request = yield* projections.getRuntimeRequest(threadId, requestId);
+    if (name === "card-first") {
+      assert.deepEqual(request?.answers, { q1: "Use existing clips" });
+      assert.equal(request?.answeredBy?.presence, "person");
+    } else {
+      assert.equal(request?.status, "pending");
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a cancellation planned before expiry still commits its Stop", () =>
+  Effect.gen(function* () {
+    const { projections, threadId, requestId } = yield* reportAfterChat("stop-race");
+    const request = (yield* projections.getRuntimeRequest(threadId, requestId))!;
+    assert.equal(request.status, "expired");
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    // A Stop cancelling a delegated task carries a system decline for its
+    // pending questions. Rejecting this write would roll back the Stop too.
+    const stopped = yield* sink.commitCommand({
+      commandId: CommandId.make("stop:concurrent"),
+      threadId,
+      commandType: "thread.stop",
+      acceptedAt: now,
+      effects: [],
+      events: [
+        {
+          type: "runtime-request.updated",
+          id: EventId.make("stop:decline"),
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...request,
+            status: "resolved",
+            decision: "decline",
+            answeredBy: { presence: "system", route: "server" },
+            resolvedAt: now,
+          },
+        },
+      ],
+    });
+    assert.equal(stopped.receipt.status, "accepted");
+    const declined = yield* projections.getRuntimeRequest(threadId, requestId);
+    assert.equal(declined?.decision, "decline");
+    assert.isUndefined(declined?.answers);
   }).pipe(Effect.provide(layerTest)),
 );
