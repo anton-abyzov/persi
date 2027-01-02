@@ -516,12 +516,34 @@ const make = Effect.gen(function* () {
       if (
         command.type === "thread.metadata.update" &&
         command.limitRecovery?.autoResume === true &&
-        !command.limitRecoveryPolicyArm &&
         Option.isSome(availability)
       ) {
-        const thread = (yield* orchestrator.getThreadRecords(command.threadId, [])).thread;
-        const affinity = yield* availability.value.bind(thread.providerInstanceId);
-        if (affinity)
+        const { thread, runs } = yield* orchestrator.getThreadRecords(command.threadId, ["runs"], {
+          runIds: [command.limitRecovery.runId],
+        });
+        const stop = runs[0]?.completedAt;
+        const bound = yield* availability.value.bind(
+          thread.providerInstanceId,
+          command.limitRecoveryPolicyArm
+            ? stop
+              ? DateTime.toEpochMillis(stop)
+              : -Infinity
+            : undefined,
+          !command.limitRecoveryPolicyArm,
+        );
+        const affinity =
+          command.limitRecoveryExpectedPool &&
+          bound?.quotaPoolId !== command.limitRecoveryExpectedPool
+            ? null
+            : bound;
+        if (affinity === null && !command.limitRecoveryPolicyArm && command.limitRecovery.checkNow)
+          return yield* new Orchestrator.OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "Could not verify the current account. Check the provider sign-in and try again.",
+          });
+        if (affinity !== undefined)
           return yield* orchestrator.dispatch({ ...command, limitRecoveryAffinity: affinity });
       }
       return yield* orchestrator.dispatch(yield* withSenderRun(command));

@@ -243,6 +243,15 @@ function usageLimitStop(
 ): { reason: "limit"; id: string; createdAt: number | null } | null {
   const runtime = thread.runtime;
   if (runtime?.status !== "failed" || runtime.lastErrorClass !== "usage_limit") return null;
+  const recovery = thread.limitRecovery;
+  if (
+    recovery?.autoResume &&
+    recovery.runId === thread.latestRun?.runId &&
+    recovery.resetAt === (runtime.usageLimitResetAt ?? null) &&
+    recovery.availability?.status !== "changed" &&
+    recovery.availability?.reason !== "unbound"
+  )
+    return null;
   if (
     thread.executionState === "fenced" ||
     (thread.executionMachineId !== undefined && thread.executionMachineId !== thread.environmentId)

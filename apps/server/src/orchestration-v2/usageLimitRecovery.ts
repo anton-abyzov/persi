@@ -290,12 +290,8 @@ export function spentWindowIdsForModel(
  * reset: a limit cleared early (a redeemed reset, a refill). The proof is a
  * valid read taken after the stop, at most LIMIT_CHECK_INTERVAL_MS old, that
  * `limitReadShowsRoom` calls "room" for the stopped model, and that still
- * shows the window that stopped it, now at most EARLY_ROOM_MAX_USED_PERCENT: one that applies to the
- * model with a reset within EARLY_ROOM_RESET_MATCH_MS of the stop's, plus
- * every window in `spentIds` (the ones this process saw spent for the stop;
- * none means no proof). A read that leaves one out, or one made after another
- * account signed in, proves nothing. Returns the read's time, or
- * null.
+ * shows every previously spent window with room. The stopping window
+ * may have rolled forward to a later reset on the same subscription.
  */
 export function earlyRoomShowsRoom(input: {
   readonly provider: ServerProvider | undefined;
@@ -309,10 +305,7 @@ export function earlyRoomShowsRoom(input: {
   const limits = provider?.usageLimits;
   if (!limits || limits.unavailable !== undefined || !Number.isFinite(resetMs) || resetMs <= nowMs)
     return null;
-  // Only windows this process saw spent for the stop can prove it cleared. With
-  // none (a restart after the limit already cleared, or a read that never showed
-  // it spent) the stop waits for its reset: a sparse event read that leaves a
-  // model's own weekly out must never pass for room.
+  // A sparse event read that omits a model weekly cannot prove room.
   const spentIds = input.spentIds ?? [];
   if (spentIds.length === 0) return null;
   // Another account signed in since the stop is the account-change path's to
@@ -332,7 +325,8 @@ export function earlyRoomShowsRoom(input: {
     const at = Date.parse(window.resetsAt ?? "");
     return (
       Number.isFinite(at) &&
-      Math.abs(at - resetMs) <= EARLY_ROOM_RESET_MATCH_MS &&
+      spentIds.includes(window.id) &&
+      at >= resetMs - EARLY_ROOM_RESET_MATCH_MS &&
       window.usedPercent <= EARLY_ROOM_MAX_USED_PERCENT
     );
   });
@@ -407,7 +401,7 @@ export function hasFreshLimitPermission(
   const observed = thread.limitRecovery?.availability;
   const armed = thread.limitRecovery?.armedAffinity;
   if (
-    !thread.limitRecovery?.explicitArm ||
+    !thread.limitRecovery?.autoResume ||
     !armed ||
     observed?.affinity?.quotaPoolId !== armed.quotaPoolId ||
     observed.affinity.continuationKey !== armed.continuationKey ||
@@ -419,6 +413,13 @@ export function hasFreshLimitPermission(
     observed.status !== "allowed" ||
     observed.affinity?.instanceId !== thread.providerInstanceId ||
     observed.threadUpdatedAt !== DateTime.formatIso(thread.updatedAt)
+  )
+    return false;
+  const { attempt } = limitRecoveryChain(thread.limitRecovery.requestId);
+  if (
+    attempt > 0 &&
+    thread.latestRunCompletedAt &&
+    now < DateTime.toEpochMillis(thread.latestRunCompletedAt) + limitRearmDelayMs(attempt)
   )
     return false;
   const at = Date.parse(observed.checkedAt);
@@ -442,21 +443,26 @@ export function updateLimitRecovery(
   if (update === null) return null;
   const same =
     previous?.runId === update.runId && previous.resetAt === update.resetAt ? previous : null;
+  const armedAffinity = affinity ?? same?.armedAffinity;
   return {
     ...update,
     autoResume: update.autoResume ?? same?.autoResume ?? false,
     snooze: update.snooze ?? same?.snooze ?? false,
     checkNow: update.checkNow === true,
+    ...(same?.spentWindowIds ? { spentWindowIds: same.spentWindowIds } : {}),
     ...(same?.availability && update.autoResume !== true
-      ? { availability: { ...same.availability, status: "unknown" as const } }
+      ? {
+          availability: {
+            ...same.availability,
+            status: "unknown" as const,
+            reason:
+              update.autoResume === undefined && same.availability.reason === "unbound"
+                ? "unbound"
+                : "choice-updated",
+          },
+        }
       : {}),
-    ...(update.autoResume === true
-      ? affinity
-        ? { armedAffinity: affinity }
-        : {}
-      : same?.armedAffinity
-        ? { armedAffinity: same.armedAffinity }
-        : {}),
+    ...(armedAffinity ? { armedAffinity } : {}),
     // Turning the resume off ends the person's arm with it.
     explicitArm:
       update.autoResume === true
@@ -481,15 +487,30 @@ export function threadWithLimitRecovery<
   commandId: OrchestrationV2ServerCommand["commandId"],
   now: DateTime.Utc,
   policyArm = false,
-  affinity?: NonNullable<OrchestrationV2LimitRecovery["armedAffinity"]>,
+  affinity?: NonNullable<OrchestrationV2LimitRecovery["armedAffinity"]> | null,
 ): T {
-  const limitRecovery = updateLimitRecovery(
+  let limitRecovery = updateLimitRecovery(
     thread.limitRecovery,
     update,
     commandId,
     policyArm,
-    affinity,
+    affinity ?? undefined,
   );
+  if (affinity === null && limitRecovery?.autoResume && !limitRecovery.armedAffinity) {
+    // A failed native bind must never look like a provider whose reset
+    // alone permits a resume. Request a fresh check on the next sweep.
+    const at = DateTime.formatIso(now);
+    limitRecovery = {
+      ...limitRecovery,
+      availability: {
+        status: "unknown",
+        reason: "stale",
+        checkedAt: at,
+        retryAt: at,
+        threadUpdatedAt: at,
+      },
+    };
+  }
   return {
     ...thread,
     limitRecovery,
@@ -609,6 +630,14 @@ export function applyLimitObservation<
     limitRecovery: {
       ...recovery,
       checkNow: false,
+      // Only the server can supply an allowed observation. For a missing
+      // binding it checked the account timestamp before native admission.
+      ...(recovery.autoResume &&
+      !recovery.armedAffinity &&
+      check.observation.status === "allowed" &&
+      check.observation.affinity
+        ? { armedAffinity: check.observation.affinity }
+        : {}),
       availability: { ...check.observation, threadUpdatedAt: DateTime.formatIso(now) },
     },
   };

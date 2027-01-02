@@ -4962,7 +4962,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 )
                 AND COALESCE(node.run_id, owner.run_id, r.run_id) = r.run_id
             )
-          ORDER BY t.thread_id
+          -- Manual requests get the next probe. Rotate routine checks oldest first.
+          ORDER BY (json_extract(t.payload_json, '$.limitRecovery.checkNow') IS 1) DESC,
+                   json_extract(t.payload_json, '$.limitRecovery.availability.checkedAt') ASC,
+                   t.thread_id
         `;
         const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
         for (const row of rows) {
@@ -9096,7 +9099,15 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                       DateTime.toEpochMillis(thread.snoozedUntil) === resetMs))
                 );
               })
-              .toSorted((left, right) => left.id.localeCompare(right.id)),
+              .toSorted(
+                (left, right) =>
+                  Number(right.limitRecovery?.checkNow === true) -
+                    Number(left.limitRecovery?.checkNow === true) ||
+                  (left.limitRecovery?.availability?.checkedAt ?? "").localeCompare(
+                    right.limitRecovery?.availability?.checkedAt ?? "",
+                  ) ||
+                  left.id.localeCompare(right.id),
+              ),
           ),
         ),
       getRecoveryThreadIds: (kind) =>

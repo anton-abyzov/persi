@@ -382,6 +382,29 @@ def single_scan_outcome(state, include_auth, since, widen_from=None):
         db.close()
 
 
+class LimitQueue(unittest.TestCase):
+    def test_only_a_current_root_limit_holds_the_queue(self):
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE orchestration_v2_projection_runs
+                (run_id TEXT, thread_id TEXT, status TEXT, ordinal INTEGER, completed_at TEXT, payload_json TEXT);
+            CREATE TABLE orchestration_v2_projection_turn_items
+                (turn_item_id TEXT, run_id TEXT, thread_id TEXT, node_id TEXT, type TEXT,
+                 status TEXT, payload_json TEXT, updated_at TEXT, ordinal INTEGER);
+            INSERT INTO orchestration_v2_projection_runs VALUES
+                ('fail','one','failed',1,'2027-01-01','{"rootNodeId":"root"}'),
+                ('wait','one','queued',2,NULL,'{}'), ('ready','two','queued',1,NULL,'{}');
+            INSERT INTO orchestration_v2_projection_turn_items VALUES
+                ('err','fail','one','child','error','failed','{"failure":{"class":"usage_limit"}}','2027-01-01',1);
+        """)
+        self.assertEqual(update_read.run_work(db)[0].count('queued'), 2)
+        db.execute("UPDATE orchestration_v2_projection_turn_items SET node_id='root'")
+        self.assertEqual(update_read.run_work(db), (['failed', 'queued'], 1))
+        db.execute("INSERT INTO orchestration_v2_projection_runs VALUES ('ok','one','completed',3,'2027-01-02','{}')")
+        self.assertEqual(update_read.run_work(db)[0].count('queued'), 2)
+
+
 class GoldenEquality(unittest.TestCase):
     """The new reads return exactly what origin/main returned, in every supported combination."""
 

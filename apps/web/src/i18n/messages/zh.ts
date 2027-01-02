@@ -290,7 +290,10 @@ export const zh: Messages = {
   "limit.check.allowedOff": "上次检查允许正常使用。勾选“自动继续”即可继续。",
   "limit.check.denied": "此配置仍不允许正常使用。",
   "limit.check.changed": "账号或配置已更改，自动恢复已被阻止。",
-  "limit.check.reconfirm": "请立即检查，然后取消并重新勾选“自动继续”，以确认当前配置。",
+  "limit.check.unbound": "Persi 无法验证原账户，已暂停自动继续。",
+  "limit.check.useCurrent": "使用当前账户",
+  "limit.project.ask": "此项目会在切换服务提供商前征求你的同意。",
+  "limit.next.sameAccount": "此账户有可用额度后，Persi 将自动继续。",
   "limit.check.unverified": "无法验证正常使用权限，会话保持停止。",
   "limit.approaching.title": "{provider} 的用量还剩 {percent}%",
   "limit.approaching.question":

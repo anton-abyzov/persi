@@ -180,20 +180,29 @@ Usage is on web and desktop. The phone apps do not have this page.
 
 ## When a provider runs out
 
-When a turn stops on a usage limit, the banner above the composer counts down to the reset and
-shows an **Auto-continue when the limit resets** checkbox. Tick it and the thread continues by itself
-at the reset, even if the app restarted in between; the choice is saved per thread, for workers and
-the coordinator alike. A second checkbox, **Auto-continue this project's threads when limits
-reset**, turns it on for the whole project (the same switch as in project settings): every thread
-there that stops on a limit continues at its reset, including threads already waiting, unless you
-turned a thread's own auto-continue off. While **Auto-resume limited threads** is on in
-**Settings → Projects → Threads**, as it is by default, every project is covered, so that box is
-ticked and locked in both places. Claude threads get the reset from Claude's limit message (for example
-"resets 5:20am (America/New_York)") when the CLI sends no reset event.
+When a turn stops on a usage limit, the banner above the composer shows the provider's
+estimated reset time, if available. **Auto-resume limited threads** is on by default in
+**Settings → Projects → Threads**. The choice persists across restarts. You can turn
+auto-continue off for a single thread. **Stop** keeps it stopped until you continue it or
+explicitly turn auto-continue back on.
+
+For Codex, **Auto-continue when usage is available** waits for a fresh check of included
+usage on the same account and profile, even after the estimated reset. If the allowance
+returns early, the thread can continue early. A changed account follows the separate
+subscription change rule. If Persi cannot verify the original account, the thread stays
+stopped. Choose **Use current account** to allow auto-continue on the signed-in account.
+Persi still checks its allowance before starting. **Check now** requests a new reading
+without changing the account.
+
+Manual checks get the next available probe. For automatic checks, Persi starts with
+threads it has never checked, then checks the oldest reading first.
+It spaces automatic starts on the same provider instance at least 5 seconds apart.
+Queued messages follow the recovery turn when it completes. For providers that report
+usage windows, a fresh reading can show a refill before the announced reset. If a limit
+keeps coming back, Persi backs off and eventually leaves the thread for you.
 
 If you do not want to wait, the banner also offers **Continue with** the fallback provider and
-model, **Other models**, and **Continue on** another machine that has the project. Codex threads
-also get **Check now**. Continuing hands the thread over with its context, in the
+model, **Other models**, and **Continue on** another machine that has the project. Continuing hands the thread over with its context, in the
 same worktree, and the stopped turn picks up where it left off. A thread the limit stopped on its
 very first message has nothing to continue, so Persi sends that message again on the fallback. See
 [Context in portable handoffs](portable-handoffs.md) for what the handoff carries. Switching back
@@ -215,7 +224,7 @@ project's settings, set the rule for that project; the same rows under **Setting
 Tracks** set it for every project:
 
 - **Switch automatically** (default): Persi continues a limited turn on the fallback without asking.
-- **Offer the fallback**: the banner shows the continue action and nothing switches by itself.
+- **Offer the fallback**: Persi asks before switching providers. Auto-continue can still resume the thread on the same provider.
 - **Wait for the reset**: the banner keeps its resume actions only.
 
 ![The three rules: switch automatically when a provider runs out, switch at 1% left, and wait when the reset is under 30 minutes away](../images/limits/rules.webp)

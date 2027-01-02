@@ -135,6 +135,7 @@ export const claudeSweepHarness = (input: {
       ...input.settings,
     }),
     Layer.mock(Availability.UsageLimitAvailability)({
+      bind: () => Effect.sync(() => state.current.limitRecovery?.armedAffinity ?? null),
       // What the real service answers for a provider without a native probe.
       check: () => Effect.succeed(input.availability ?? { codex: false, observation: null }),
     }),
@@ -247,6 +248,18 @@ export const claudeSweepHarness = (input: {
                   command.commandId,
                   command.limitRecoveryPolicyArm === true,
                 )!,
+              };
+            if (
+              command.type === "thread.metadata.update" &&
+              command.limitSpentWindows &&
+              state.current.limitRecovery
+            )
+              state.current = {
+                ...state.current,
+                limitRecovery: {
+                  ...state.current.limitRecovery,
+                  spentWindowIds: command.limitSpentWindows.ids,
+                },
               };
             return Effect.succeed({ sequence: state.commands.length, storedEvents: [] });
           },

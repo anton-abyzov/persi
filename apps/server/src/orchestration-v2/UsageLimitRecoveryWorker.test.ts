@@ -42,6 +42,7 @@ import {
   applyLimitObservation,
   hasFreshLimitPermission,
   limitChainSuffix,
+  limitRearmDelayMs,
   updateLimitRecovery,
 } from "./usageLimitRecovery.ts";
 
@@ -105,7 +106,10 @@ it.effect.each([
   "stale",
   "wrong-pool",
   "wrong-profile",
+  "policy",
   "legacy",
+  "unbound",
+  "switch-at-stop",
   "manual",
   "admission-fails",
 ] as const)("checks actual native permission, account affinity and admission: %s", (scenario) =>
@@ -114,18 +118,27 @@ it.effect.each([
     const requests: string[] = [];
     const admissions: string[] = [];
     let instanceRead = 0;
-    const chosen =
-      scenario === "legacy" || scenario === "manual"
-        ? {
-            ...thread,
-            limitRecovery: {
-              ...thread.limitRecovery!,
-              explicitArm: false,
-              autoResume: scenario === "legacy",
-              checkNow: true,
-            },
-          }
-        : thread;
+    const chosen = [
+      "policy",
+      "legacy",
+      "manual",
+      "unbound",
+      "switch-at-stop",
+      "wrong-pool",
+    ].includes(scenario)
+      ? {
+          ...thread,
+          limitRecovery: {
+            ...thread.limitRecovery!,
+            explicitArm: false,
+            autoResume: scenario !== "manual",
+            ...(["legacy", "unbound", "switch-at-stop"].includes(scenario)
+              ? { armedAffinity: undefined }
+              : {}),
+            checkNow: true,
+          },
+        }
+      : thread;
     const deps = Layer.mergeAll(
       Layer.mock(Instances.ProviderInstanceRegistry)({
         getInstance: () =>
@@ -153,6 +166,13 @@ it.effect.each([
                 ...fresh,
                 usageLimits: {
                   ...fresh.usageLimits!,
+                  ...(scenario === "legacy" || scenario === "switch-at-stop"
+                    ? {
+                        accountChangedAt: DateTime.formatIso(
+                          DateTime.makeUnsafe(scenario === "legacy" ? -2000 : -1000),
+                        ),
+                      }
+                    : {}),
                   ...(scenario === "denied" ? { ordinaryUsageAllowed: false } : {}),
                   ...(scenario === "spend" ? { spendControlReached: true } : {}),
                   ...(scenario === "unknown" ? { ordinaryUsageAllowed: null } : {}),
@@ -199,16 +219,39 @@ it.effect.each([
       const result = yield* service.check(chosen);
       assert.equal(
         result.observation?.status,
-        ["allowed", "manual"].includes(scenario)
+        ["allowed", "manual", "policy", "legacy"].includes(scenario)
           ? "allowed"
           : ["denied", "spend"].includes(scenario)
             ? "denied"
-            : scenario.startsWith("wrong-")
+            : scenario.startsWith("wrong-") || scenario === "switch-at-stop"
               ? "changed"
               : "unknown",
       );
+      if (result.observation?.status === "unknown") assert.isString(result.observation.reason);
+      if (["policy", "legacy", "unbound", "wrong-pool", "switch-at-stop"].includes(scenario)) {
+        const applied = applyLimitObservation(
+          { ...chosen, deletedAt: null },
+          {
+            type: "thread.metadata.update",
+            commandId: CommandId.make("limit-check"),
+            threadId: chosen.id,
+            limitAvailability: {
+              runId: chosen.latestRunId!,
+              requestId: chosen.limitRecovery!.requestId,
+              expectedUpdatedAt: DateTime.formatIso(chosen.updatedAt),
+              observation: result.observation!,
+            },
+          },
+          DateTime.makeUnsafe(0),
+        )!;
+        const checked = { ...applied, updatedAt: DateTime.makeUnsafe(0) };
+        assert.equal(
+          limitRecoveryCommand(checked, true, 0)?.type,
+          scenario === "legacy" || scenario === "policy" ? "message.dispatch" : undefined,
+        );
+      }
       assert.deepEqual(requests, [id]);
-      if (["allowed", "manual", "admission-fails"].includes(scenario))
+      if (["allowed", "manual", "policy", "legacy", "admission-fails"].includes(scenario))
         assert.deepEqual(admissions, [id]);
       else assert.deepEqual(admissions, []);
       assert.isNull(
@@ -231,31 +274,54 @@ it.effect.each([
             },
           })).observation,
         );
-    }).pipe(Effect.provide(Availability.layer), Effect.provide(deps));
+    }).pipe(Effect.provide(Layer.provideMerge(Availability.layer, deps)));
   }),
 );
 
 it.effect(
-  "persists the check before once-only early dispatch and leaves a manual check unarmed",
+  "resumes a Codex policy arm once on its own pool and never on another pool or a manual check",
   () =>
     Effect.gen(function* () {
-      for (const autoResume of [true, false]) {
+      for (const scenario of ["policy", "changed", "manual"]) {
+        const autoResume = scenario !== "manual";
         let current = {
           ...candidate(),
-          limitRecovery: { ...candidate().limitRecovery!, autoResume, checkNow: true },
+          limitRecovery: {
+            ...candidate().limitRecovery!,
+            explicitArm: false,
+            autoResume,
+            checkNow: !autoResume,
+          },
         };
         const commands: OrchestrationV2ServerCommand[] = [];
-        const observation: OrchestrationV2LimitAvailability = {
-          checkedAt: "1970-01-01T00:00:00.000Z",
-          retryAt: "1970-01-01T00:05:00.000Z",
-          status: "allowed",
-          threadUpdatedAt: DateTime.formatIso(current.updatedAt),
-          affinity: candidate().limitRecovery!.armedAffinity!,
-        };
+        const live = snapshot(0);
+        const refreshed =
+          scenario === "changed"
+            ? {
+                ...live,
+                usageLimits: {
+                  ...live.usageLimits!,
+                  quotaPoolId: `codex:sha256:${"b".repeat(64)}`,
+                },
+              }
+            : live;
         const deps = Layer.mergeAll(
           ProjectAdmission.layer,
-          Layer.mock(Availability.UsageLimitAvailability)({
-            check: () => Effect.succeed({ codex: true, mayResume: true, observation }),
+          Layer.mock(Instances.ProviderInstanceRegistry)({
+            getInstance: () => Effect.succeed(instance),
+          }),
+          Layer.mock(Providers.ProviderRegistry)({
+            getProviders: Effect.succeed([live]),
+            refreshInstance: () => Effect.succeed([refreshed]),
+          }),
+          Layer.mock(Capacity.Capacity)({ assertNativeStart: () => Effect.void }),
+          Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+            resolve: () =>
+              Effect.succeed({
+                cwd: "/private-fixture",
+                runtimeMode: "full-access",
+                interactionMode: "default",
+              }),
           }),
           Layer.mock(ProjectStore.ProjectStoreV2)({
             get: () =>
@@ -265,6 +331,10 @@ it.effect(
           }),
           Settings.layerTest(),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getThread: () =>
+              Effect.succeed({
+                modelSelection: { instanceId: id, model: "test" },
+              } as OrchestrationV2AppThread),
             getLimitRecoveryCandidates: () => Effect.succeed([current]),
             getThreadShell: () =>
               Effect.succeed({ ...current, projectId: ProjectId.make("project") } as never),
@@ -295,10 +365,12 @@ it.effect(
           const sweep = yield* makeSweep;
           yield* sweep();
           yield* sweep();
-        }).pipe(Effect.provide(deps));
+        }).pipe(Effect.provide(Layer.provideMerge(Availability.layer, deps)));
         assert.deepEqual(
           commands.map((c) => c.type),
-          autoResume ? ["thread.metadata.update", "message.dispatch"] : ["thread.metadata.update"],
+          scenario === "policy"
+            ? ["thread.metadata.update", "message.dispatch"]
+            : ["thread.metadata.update"],
         );
       }
     }),
@@ -326,6 +398,16 @@ it("strips client-forged permission observations and policy-arm markers", () => 
     resetAt: null,
     checkNow: true,
   });
+});
+
+it("keeps the subscription change mark after reset before a bound stop gets its first probe", () => {
+  const thread = candidate();
+  const at = Date.parse(resetAt) + 1000;
+  const bound = { ...thread, limitRecovery: { ...thread.limitRecovery!, explicitArm: false } };
+  assert.isNull(limitRecoveryCommand(bound, true, at));
+  const resume = limitRecoveryCommand(bound, true, at, false, false, at - 1);
+  assert.equal(resume?.type, "message.dispatch");
+  assert.include(String(resume?.commandId), `:acct:${at - 1}:`);
 });
 
 it("requires fresh proof and preserves cancellation, snooze, CAS and repeated-failure fences", () => {
@@ -396,6 +478,28 @@ it("requires fresh proof and preserves cancellation, snooze, CAS and repeated-fa
   );
   assert.equal(updated?.autoResume, true);
   assert.equal(updated?.availability?.status, "unknown");
+  const rearmed = updateLimitRecovery(
+    permitted.limitRecovery,
+    { runId: thread.latestRunId!, resetAt, autoResume: true },
+    CommandId.make("stale-rearm"),
+  );
+  assert.deepEqual(rearmed?.armedAffinity, permitted.limitRecovery.armedAffinity);
+  assert.isUndefined(rearmed?.availability);
+  const retry = {
+    ...permitted,
+    latestRunCompletedAt: DateTime.makeUnsafe(0),
+    limitRecovery: {
+      ...permitted.limitRecovery,
+      requestId: CommandId.make(`limit-arm:x${limitChainSuffix(1, 0)}`),
+    },
+  };
+  const due = limitRearmDelayMs(1);
+  retry.limitRecovery.availability = {
+    ...observation,
+    checkedAt: DateTime.formatIso(DateTime.makeUnsafe(due - 1)),
+  };
+  assert.isNull(limitRecoveryCommand(retry, true, due - 1));
+  assert.equal(limitRecoveryCommand(retry, true, due)?.type, "message.dispatch");
   assert.isNull(
     applyLimitObservation(
       { ...thread, deletedAt: null },
@@ -428,6 +532,7 @@ it.effect("freezes identity at arm time and refuses an account change before the
         refreshInstance: () =>
           Effect.sync(() => {
             probes++;
+            current = snapshot(0);
             return [current];
           }),
       }),
@@ -453,24 +558,46 @@ it.effect("freezes identity at arm time and refuses an account change before the
       assert.equal(probes, 0);
       current = { ...current, checkedAt: "1969-12-31T23:00:00.000Z" };
       assert.isNull(yield* service.bind(id));
-    }).pipe(Effect.provide(Availability.layer), Effect.provide(deps));
+      assert.equal(probes, 0);
+      assert.deepEqual(yield* service.bind(id, undefined, true), bound);
+      assert.equal(probes, 1);
+      current = { ...current, checkedAt: "1969-12-31T23:00:00.000Z" };
+      yield* Availability.refreshStaleIdentity(yield* Providers.ProviderRegistry, id, true);
+      assert.deepEqual(yield* service.bind(id, -1000), bound);
+      assert.equal(probes, 2);
+      current = {
+        ...current,
+        usageLimits: {
+          ...current.usageLimits!,
+          accountChangedAt: DateTime.formatIso(DateTime.makeUnsafe(0)),
+        },
+      };
+      assert.isNull(yield* service.bind(id, -1000));
+    }).pipe(Effect.provide(Layer.provideMerge(Availability.layer, deps)));
   }),
 );
 
-it.effect("captures the server's identity for a user arm and never binds policy arms", () =>
+it.effect("captures the server identity for both user and policy arms", () =>
   Effect.gen(function* () {
     const sent: OrchestrationV2ServerCommand[] = [];
     const bound: string[] = [];
+    let missing = false;
     const deps = Layer.mergeAll(
       Layer.mock(Availability.UsageLimitAvailability)({
-        bind: (instanceId) =>
+        bind: (instanceId, stop, refresh) =>
           Effect.sync(() => {
+            assert.equal(refresh, stop === undefined);
+            if (missing) return null;
             bound.push(instanceId);
             return candidate().limitRecovery!.armedAffinity!;
           }),
       }),
       Layer.mock(Orchestrator.OrchestratorV2)({
-        getThreadRecords: () => Effect.succeed({ thread: { providerInstanceId: id } } as never),
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: { providerInstanceId: id },
+            runs: [{ completedAt: DateTime.makeUnsafe(-1000) }],
+          } as never),
         dispatch: (command) =>
           Effect.sync(() => {
             sent.push(command);
@@ -492,13 +619,32 @@ it.effect("captures the server's identity for a user arm and never binds policy 
         commandId: CommandId.make("policy-choice"),
         limitRecoveryPolicyArm: true,
       });
-    }).pipe(Effect.provide(ThreadManagement.layer), Effect.provide(deps));
-    assert.deepEqual(bound, [id]);
+      yield* service.dispatch({
+        ...command,
+        commandId: CommandId.make("switched-while-refreshing"),
+        limitRecoveryExpectedPool: "prior-pool",
+        limitRecoveryPolicyArm: true,
+      });
+      assert.isNull(sent[2]?.type === "thread.metadata.update" && sent[2].limitRecoveryAffinity);
+      missing = true;
+      const failed = yield* Effect.exit(
+        service.dispatch({
+          ...command,
+          limitRecovery: { ...command.limitRecovery, checkNow: true },
+        }),
+      );
+      assert.equal(failed._tag, "Failure");
+      assert.lengthOf(sent, 3);
+    }).pipe(Effect.provide(Layer.provideMerge(ThreadManagement.layer, deps)));
+    assert.deepEqual(bound, [id, id, id]);
     assert.deepEqual(
       sent[0]?.type === "thread.metadata.update" && sent[0].limitRecoveryAffinity,
       candidate().limitRecovery!.armedAffinity,
     );
-    assert.isFalse("limitRecoveryAffinity" in sent[1]!);
+    assert.deepEqual(
+      sent[1]?.type === "thread.metadata.update" && sent[1].limitRecoveryAffinity,
+      candidate().limitRecovery!.armedAffinity,
+    );
   }),
 );
 
@@ -731,7 +877,11 @@ it.effect("serializes final project policy and resume dispatch with a competing 
     const current = {
       ...candidate(),
       usageLimitResetAt: "1969-12-31T23:59:59.750Z",
-      limitRecovery: { ...candidate().limitRecovery!, resetAt: "1969-12-31T23:59:59.750Z" },
+      limitRecovery: {
+        ...candidate().limitRecovery!,
+        armedAffinity: undefined,
+        resetAt: "1969-12-31T23:59:59.750Z",
+      },
     };
     const deps = Layer.mergeAll(
       ProjectAdmission.layer,

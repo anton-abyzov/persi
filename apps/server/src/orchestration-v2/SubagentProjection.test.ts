@@ -73,6 +73,7 @@ function makeParentThread(): OrchestrationV2AppThread {
     settledOverride: null,
     settledAt: null,
     lastVisitedAt: null,
+    limitRecovery: { runId: RunId.make("parent-stop"), resetAt: null, autoResume: true },
     snoozedUntil,
     snoozedAt,
     deletedAt: null,
@@ -98,6 +99,7 @@ it("keeps a subagent child awake when its parent thread is snoozed", () => {
   });
 
   assert.isNull(childThread.snoozedUntil);
+  assert.isUndefined(childThread.limitRecovery);
   assert.isNull(childThread.snoozedAt);
   assert.equal(childThread.projectId, parentThread.projectId);
   assert.equal(childThread.runtimeMode, parentThread.runtimeMode);

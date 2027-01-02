@@ -34,7 +34,8 @@ import * as Preparation from "./ServiceUpdatePreparation.ts";
 
 /** The columns update.py and this service read, nothing else. */
 const schema = [
-  `CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT, provider_thread_id TEXT, payload_json TEXT)`,
+  `CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT, provider_thread_id TEXT, payload_json TEXT, ordinal INTEGER, completed_at TEXT)`,
+  `CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT, run_id TEXT, thread_id TEXT, node_id TEXT, type TEXT, status TEXT, payload_json TEXT, updated_at TEXT, ordinal INTEGER)`,
   `CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id TEXT, status TEXT, kind TEXT DEFAULT 'command')`,
   `CREATE TABLE orchestration_v2_effect_outbox (thread_id TEXT, status TEXT, command_id TEXT, effect_type TEXT)`,
   `CREATE TABLE orchestration_v2_projection_provider_sessions (thread_id TEXT, status TEXT)`,
@@ -383,6 +384,31 @@ it.live(
   },
 );
 
+it.live("leaves messages behind a limit alone until a later turn succeeds", () => {
+  const fixture = newFixture(true);
+  return run(
+    fixture,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES
+      ('failed', 't1', 'failed', NULL, '{"rootNodeId":"root"}', 1, '2027-01-01'),
+      ('waiting', 't1', 'queued', NULL, '{}', 2, NULL)`;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items VALUES
+      ('err','failed','t1','root','error','failed','{"failure":{"class":"usage_limit"}}','2027-01-01',1)`;
+      const preparation = yield* Preparation.ServiceUpdatePreparation;
+      assert.isTrue((yield* preparation.prepare({ stopWork: true })).idle);
+      assert.deepEqual(fixture.dispatched, []);
+      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES
+      ('new', 't1', 'completed', NULL, '{}', 3, '2027-01-02')`;
+      const result = yield* preparation.prepare({ stopWork: false });
+      assert.deepEqual(
+        result.blockers.map((row) => row.kind),
+        ["queued"],
+      );
+    }),
+  );
+});
+
 it.live("leaves a held queue in place: it is not work the update waits for", () => {
   const fixture = newFixture(true);
   return run(
@@ -390,7 +416,7 @@ it.live("leaves a held queue in place: it is not work the update waits for", () 
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       // A restart held this worker's handoffs; only someone's Resume starts them.
-      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES
+      yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status, provider_thread_id, payload_json) VALUES
         ('h1', 't1', 'queued', NULL, '{"status":"queued","queueHeld":true}'),
         ('h2', 't1', 'queued', NULL, '{"status":"queued","queueHeld":true}'),
         ('q1', 't2', 'queued', NULL, '{"status":"queued","queueHeld":false}')`;

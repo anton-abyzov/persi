@@ -23,7 +23,8 @@ import * as Preparation from "./ServiceUpdatePreparation.ts";
 
 /** The columns update.py, the drain and the stale-wait check read. */
 const schema = [
-  `CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT, provider_thread_id TEXT, payload_json TEXT)`,
+  `CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, status TEXT, provider_thread_id TEXT, payload_json TEXT, ordinal INTEGER, completed_at TEXT)`,
+  `CREATE TABLE orchestration_v2_projection_turn_items (turn_item_id TEXT, run_id TEXT, thread_id TEXT, node_id TEXT, type TEXT, status TEXT, payload_json TEXT, updated_at TEXT, ordinal INTEGER)`,
   `CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT, thread_id TEXT, status TEXT, kind TEXT, created_at TEXT)`,
   `CREATE TABLE orchestration_v2_effect_outbox (thread_id TEXT, status TEXT, command_id TEXT, effect_type TEXT)`,
   `CREATE TABLE orchestration_v2_projection_provider_sessions (thread_id TEXT, status TEXT)`,

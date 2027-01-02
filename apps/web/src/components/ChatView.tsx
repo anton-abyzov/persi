@@ -11208,6 +11208,7 @@ export default function ChatView(props: ChatViewProps) {
             serverRuntime?.lastError === MONTHLY_QUOTA_NOTICE &&
             serverRuntime.usageLimitResetAt != null,
           canCheck: !changedSinceLimit && limitProvider?.driver === "codex",
+          askBeforeSwitch: activeProjectSettings.settings.providerLimitAction === "ask",
           credits: (() => {
             const provider = limitProvider;
             if (changedSinceLimit) return null;

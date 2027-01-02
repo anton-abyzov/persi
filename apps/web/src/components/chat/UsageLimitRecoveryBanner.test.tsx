@@ -150,6 +150,51 @@ it("says recovery is blocked when the account changed, not that usage is unverif
     "account or profile changed",
   );
 });
+it("offers a single account confirmation only for the current unbound stop", async () => {
+  const onChange = vi.fn().mockResolvedValue(undefined);
+  const unbound: OrchestrationV2LimitRecovery = {
+    ...recovery,
+    autoResume: true,
+    availability: {
+      checkedAt: "2026-10-08T01:00:00.000Z",
+      retryAt: "2026-10-08T01:05:00.000Z",
+      threadUpdatedAt: "2026-10-08T01:00:00.000Z",
+      status: "unknown",
+      reason: "unbound",
+    },
+  };
+  const renderCard = (run: RunId) => {
+    const item = usageLimitRecoveryBannerItem({
+      ...props,
+      runId: run,
+      onChange,
+      askBeforeSwitch: true,
+      recovery: unbound,
+    });
+    return (
+      <>
+        {item.description}
+        {item.actions}
+      </>
+    );
+  };
+  await act(() => {
+    renderer = create(renderCard(runId));
+  });
+  expect(rendered()).toContain("This project asks before switching providers.");
+  expect(rendered()).toContain("Persi could not verify the original account.");
+  expect(rendered()).not.toContain("will continue when this account has room");
+  await act(async () => button("Use current account").props.onClick());
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({
+    runId,
+    resetAt: future,
+    autoResume: true,
+    checkNow: true,
+  });
+  await act(() => renderer!.update(renderCard(RunId.make("new-stop"))));
+  expect(rendered()).not.toContain("Use current account");
+  expect(rendered()).not.toContain("could not verify the original account");
+});
 it("shows denial and request errors while disabling duplicate checks", async () => {
   const change = vi
     .fn()

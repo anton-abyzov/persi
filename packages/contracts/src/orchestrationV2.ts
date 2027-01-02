@@ -4275,7 +4275,14 @@ export type OrchestrationV2ServerCommand =
        * is a pause: a delegated task's parent is not told the child stopped.
        */
       readonly continuesInWorktree?: true;
-      readonly limitRecoveryAffinity?: NonNullable<OrchestrationV2LimitAvailability["affinity"]>;
+      /** Observed by the server on the stopped run's provider, never supplied by a client. */
+      readonly limitSpentWindows?: { readonly runId: RunId; readonly ids: ReadonlyArray<string> };
+      /** Pool seen by the worker before refreshing stale identity outside the lock. */
+      readonly limitRecoveryExpectedPool?: string;
+      /** Null means a native check is required but the binding is not yet available. */
+      readonly limitRecoveryAffinity?: NonNullable<
+        OrchestrationV2LimitAvailability["affinity"]
+      > | null;
       readonly limitAvailability?: {
         readonly runId: RunId;
         readonly requestId: CommandId | undefined;

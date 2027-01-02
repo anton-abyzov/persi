@@ -70,6 +70,7 @@ type RecoveryProps = {
   /** The person already picked a new account or model after this stop. */
   changedSinceLimit?: boolean;
   canCheck?: boolean;
+  askBeforeSwitch?: boolean;
   credits?: CreditRecoveryProps | null;
   /** API accounts the stopped turn can continue on, or the way to add one. */
   apiCredits?: ApiCreditRecoveryProps | null;
@@ -231,6 +232,7 @@ export function ResetCountdown({
   resetAt,
   waiting,
   autoContinuing,
+  checksAccount,
   automaticLabel,
   estimatedMonthlyReset,
 }: {
@@ -239,6 +241,7 @@ export function ResetCountdown({
   waiting?: boolean;
   /** The thread's auto-continue box is ticked. */
   autoContinuing?: boolean;
+  checksAccount?: boolean;
   automaticLabel?: string | null;
 }) {
   const tr = useT();
@@ -253,22 +256,27 @@ export function ResetCountdown({
       : resetMs > nowMs
         ? tr("limit.reset.in", { duration: formatResetIn(resetMs, nowMs, tr), clock: clock ?? "" })
         : tr("limit.reset.at", { clock: clock ?? "" });
-  const next = waiting
-    ? resetMs > nowMs
-      ? tr("limit.next.waiting")
-      : tr("limit.next.resumingNow")
-    : automaticLabel
-      ? tr("limit.next.byRule", { label: automaticLabel })
-      : autoContinuing && Number.isFinite(resetMs)
+  const next =
+    checksAccount && autoContinuing && (!automaticLabel || waiting)
+      ? tr("limit.next.sameAccount")
+      : waiting
         ? resetMs > nowMs
-          ? tr("limit.next.continuesAtReset")
-          : tr("limit.next.continuingNow")
-        : null;
+          ? tr("limit.next.waiting")
+          : tr("limit.next.resumingNow")
+        : automaticLabel
+          ? tr("limit.next.byRule", { label: automaticLabel })
+          : autoContinuing && Number.isFinite(resetMs)
+            ? resetMs > nowMs
+              ? tr("limit.next.continuesAtReset")
+              : tr("limit.next.continuingNow")
+            : null;
   return <>{[when, next].filter(Boolean).join(tr("limit.sentenceJoin"))}</>;
 }
 
 export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBannerStackItem {
-  const { runId, resetAt, recovery, provider } = props;
+  const { runId, resetAt, provider } = props;
+  const recovery =
+    props.recovery?.runId === runId && props.recovery.resetAt === resetAt ? props.recovery : null;
   const name = provider?.displayName?.trim();
   const account =
     provider?.driver === "acpRegistry" &&
@@ -283,11 +291,9 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
       ? t("limit.title.included")
       : t("limit.title.usage");
   const fallback = props.changedSinceLimit ? null : props.fallback;
-  const autoContinuing =
-    !props.changedSinceLimit &&
-    recovery?.runId === runId &&
-    recovery.resetAt === resetAt &&
-    recovery.autoResume;
+  const blocked =
+    recovery?.availability?.status === "changed" || recovery?.availability?.reason === "unbound";
+  const autoContinuing = !blocked && !props.changedSinceLimit && recovery?.autoResume === true;
   return {
     id: `usage-limit-recovery:${runId}`,
     variant: "warning",
@@ -300,13 +306,21 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
       <ResetCountdown
         resetAt={resetAt}
         estimatedMonthlyReset={props.estimatedMonthlyReset}
-        waiting={!props.changedSinceLimit && props.waiting === true}
+        waiting={!blocked && !props.changedSinceLimit && props.waiting === true}
+        checksAccount={props.canCheck === true}
         autoContinuing={autoContinuing}
         automaticLabel={fallback?.automatic ? fallback.label : null}
       />
     ),
     // The auto-continue checkbox always shows; without a reset time it says why it is off.
-    actions: <RecoveryActions key={`${runId}:${resetAt}`} {...props} fallback={fallback ?? null} />,
+    actions: (
+      <RecoveryActions
+        key={`${runId}:${resetAt}`}
+        {...props}
+        recovery={recovery}
+        fallback={fallback ?? null}
+      />
+    ),
     // Up to four buttons plus a status line: beside the title they squeezed it to 0 px.
     actionsLayout: "wrap-below",
   };
@@ -314,6 +328,7 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
 
 function RecoveryActions({
   canCheck,
+  askBeforeSwitch,
   credits,
   apiCredits,
   runId,
@@ -368,7 +383,7 @@ function RecoveryActions({
     }
     setPending(false);
   }
-  async function toggle(action: "resume" | "snooze" | "check") {
+  async function toggle(action: "resume" | "snooze" | "check" | "confirm") {
     if (action === "snooze" && !snoozed && Date.parse(resetAt ?? "") <= Date.now()) {
       setError(tr("limit.error.resetPassed"));
       setNowMs(Date.now());
@@ -380,11 +395,13 @@ function RecoveryActions({
       await onChange({
         runId,
         resetAt,
-        ...(action === "check"
-          ? { checkNow: true }
-          : action === "resume"
-            ? { autoResume: !scheduled }
-            : { snooze: !snoozed }),
+        ...(action === "confirm"
+          ? { autoResume: true, checkNow: true }
+          : action === "check"
+            ? { checkNow: true }
+            : action === "resume"
+              ? { autoResume: !scheduled }
+              : { snooze: !snoozed }),
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : tr("limit.error.recovery"));
@@ -438,6 +455,9 @@ function RecoveryActions({
           />
           {tr("limit.project.label")}
         </label>
+      ) : null}
+      {askBeforeSwitch ? (
+        <p className="basis-full text-xs text-muted-foreground">{tr("limit.project.ask")}</p>
       ) : null}
       {!canAutoContinue ? (
         <p className="basis-full text-xs text-muted-foreground">
@@ -544,6 +564,16 @@ function RecoveryActions({
       ) : null}
       {credits ? <CreditRecoveryAction {...credits} /> : null}
       {apiCredits ? <ApiCreditRecoveryAction {...apiCredits} /> : null}
+      {canCheck && scheduled && recovery?.availability?.reason === "unbound" ? (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={pending}
+          onClick={() => void toggle("confirm")}
+        >
+          {tr("limit.check.useCurrent")}
+        </Button>
+      ) : null}
       {canCheck ? (
         <Button
           size="xs"
@@ -574,8 +604,8 @@ function RecoveryActions({
               ? tr("limit.check.denied")
               : recovery.availability.status === "changed"
                 ? tr("limit.check.changed")
-                : scheduled && (!recovery.explicitArm || !recovery.armedAffinity)
-                  ? tr("limit.check.reconfirm")
+                : recovery.availability.reason === "unbound"
+                  ? tr("limit.check.unbound")
                   : tr("limit.check.unverified")}
         </p>
       ) : null}

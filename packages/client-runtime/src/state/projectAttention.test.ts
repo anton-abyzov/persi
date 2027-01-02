@@ -477,6 +477,24 @@ describe("usage-limit stops", () => {
     );
     expect(later[0]?.requestId).toBe("limit:run-7");
   });
+  it("hides an automatic wait only for the matching stop with no account conflict", () => {
+    const arm = { runId: stopped.latestRun!.runId, resetAt: null, autoResume: true };
+    expect(reasons(thread("a", { ...stopped, limitRecovery: arm }))).toEqual([]);
+    for (const other of [
+      { ...arm, runId: "previous" as typeof arm.runId },
+      { ...arm, autoResume: false },
+      {
+        ...arm,
+        availability: {
+          status: "changed" as const,
+          checkedAt: "2027-01-01T00:00:00Z",
+          retryAt: "2027-01-01T00:05:00Z",
+          threadUpdatedAt: "2027-01-01T00:00:00Z",
+        },
+      },
+    ])
+      expect(reasons(thread("a", { ...stopped, limitRecovery: other }))).toEqual(["limit"]);
+  });
   it("counts once in the project's attention", () => {
     const row = thread("a", stopped);
     const result = aggregateProjectAttention({ members: [member], roots: [row], threads: [row] });
