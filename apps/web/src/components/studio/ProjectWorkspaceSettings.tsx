@@ -46,6 +46,7 @@ import { useStudioFleet } from "../../studio/fleet";
 import { workerMachineChoices, workerMachinesPatch } from "../../studio/fleetWorkers";
 import { ProjectWorkerMachines } from "./ProjectWorkerMachines";
 import { useMachineNicknames } from "../../studio/machineNickname";
+import { useT } from "../../i18n";
 import { useNavigate } from "@tanstack/react-router";
 import { ProjectModels } from "./ProjectModels";
 import { ProjectModelsTab } from "./ProjectModelsTab";
@@ -227,6 +228,7 @@ export function ProjectWorkspaceSettings({
   const personal = snapshot.settings.kind === "personal";
   // Persi calls its threads topics, and itself Persi where a project says the coordinator.
   const say = paneWords(personal);
+  const tr = useT();
   const [goal, setGoal] = useState(snapshot.settings.goal);
   const [instructions, setInstructions] = useState(snapshot.settings.instructions);
   const [coordinator, setCoordinator] = useState<ModelSelection | null>(
@@ -282,6 +284,8 @@ export function ProjectWorkspaceSettings({
   const [closeWarning, setCloseWarning] = useState(false);
   const navigate = useNavigate();
   const hostConfig = useEnvironment(project.environmentId)?.serverConfig;
+  // The machine's own setting continues every project's threads, whatever this project saved.
+  const machineAutoResumes = hostConfig?.settings?.autoResumeLimitedThreads === true;
   // The model new threads really start on: a saved project override wins over the
   // project's own field, so the picker shows it and an unchanged save keeps it.
   const effectiveWorker = hostConfig?.settings
@@ -674,14 +678,20 @@ export function ProjectWorkspaceSettings({
                   <label className="project-checkbox">
                     <input
                       type="checkbox"
-                      checked={autoResume}
-                      disabled={disabled}
+                      checked={autoResume || machineAutoResumes}
+                      disabled={disabled || machineAutoResumes}
+                      aria-describedby={machineAutoResumes ? `${countId}-auto-resume` : undefined}
                       onChange={(e) => change(setAutoResume, e.target.checked)}
                     />
                     {personal
                       ? "Auto-continue Persi's topics when limits reset"
                       : "Auto-continue this project's threads when limits reset"}
                   </label>
+                  {machineAutoResumes ? (
+                    <p id={`${countId}-auto-resume`} className="project-muted">
+                      {tr("limit.project.global")}
+                    </p>
+                  ) : null}
                   <p className="project-muted">
                     {say(
                       "Threads stopped on a usage limit continue by themselves at the reset, including threads already waiting, unless you turned a thread's own auto-continue off. This never changes accounts or enables paid overage.",

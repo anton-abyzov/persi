@@ -1395,6 +1395,44 @@ it("preserves an edited instruction and recovery choice when closing is canceled
   );
 });
 
+describe("auto-continue when the machine already continues every project", () => {
+  const box = () =>
+    [...container.querySelectorAll("label")]
+      .find((label) => label.textContent?.startsWith("Auto-continue this project's threads"))!
+      .querySelector<HTMLInputElement>("input")!;
+
+  it("shows the project's box on and locked, and says what turns it on", async () => {
+    state.hostSettings = { ...DEFAULT_SERVER_SETTINGS, autoResumeLimitedThreads: true };
+    await render("general", true, { kind: "code", autoResume: false });
+    expect(box().checked).toBe(true);
+    expect(box().disabled).toBe(true);
+    const reason = box().getAttribute("aria-describedby")!;
+    expect(document.getElementById(reason)?.textContent).toBe("On for every project in Settings.");
+  });
+
+  it("shows the project's own choice while the machine setting is off", async () => {
+    state.hostSettings = { ...DEFAULT_SERVER_SETTINGS, autoResumeLimitedThreads: false };
+    await render("general", true, { kind: "code", autoResume: false });
+    expect(box().checked).toBe(false);
+    expect(box().disabled).toBe(false);
+    expect(box().hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("does not store the machine's choice as the project's when something else is saved", async () => {
+    state.hostSettings = { ...DEFAULT_SERVER_SETTINGS, autoResumeLimitedThreads: true };
+    await render("general", true, { kind: "code", autoResume: false });
+    await input("textarea", "Ship the film.");
+    await click("Save changes");
+    expect(state.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          workspaceSettings: expect.objectContaining({ goal: "Ship the film.", autoResume: false }),
+        }),
+      }),
+    );
+  });
+});
+
 it.each([
   ["Pause", "paused"],
   ["Archive", "archived"],

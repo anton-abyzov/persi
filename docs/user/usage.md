@@ -186,7 +186,9 @@ at the reset, even if the app restarted in between; the choice is saved per thre
 the coordinator alike. A second checkbox, **Auto-continue this project's threads when limits
 reset**, turns it on for the whole project (the same switch as in project settings): every thread
 there that stops on a limit continues at its reset, including threads already waiting, unless you
-turned a thread's own auto-continue off. Claude threads get the reset from Claude's limit message (for example
+turned a thread's own auto-continue off. While **Auto-resume limited threads** is on in
+**Settings → Projects → Threads**, as it is by default, every project is covered, so that box is
+ticked and locked in both places. Claude threads get the reset from Claude's limit message (for example
 "resets 5:20am (America/New_York)") when the CLI sends no reset event.
 
 If you do not want to wait, the banner also offers **Continue with** the fallback provider and
