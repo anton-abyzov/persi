@@ -31,6 +31,7 @@ import {
 } from "../workspace/workspaceLease.ts";
 import { canonicalRootPath } from "./ProjectBoard.ts";
 import { SpecweaveSetup } from "./SpecweaveSetup.ts";
+import * as Progress from "./ThreadIncrementProgress.ts";
 import type { ThreadIncrementSource } from "./ThreadIncrementProgress.ts";
 import * as ThreadIncrementProgressService from "./ThreadIncrementProgressService.ts";
 
@@ -74,6 +75,7 @@ const addThread = Effect.fn("addThread")(function* (
     readonly deleted?: boolean;
     readonly providerChild?: boolean;
     readonly parent?: string;
+    readonly branch?: string | null;
     readonly worktreePath?: string | null;
   } = {},
 ) {
@@ -90,7 +92,7 @@ const addThread = Effect.fn("addThread")(function* (
     modelSelection,
     runtimeMode: "full-access" as const,
     interactionMode: "default" as const,
-    branch: `inc/${id}`,
+    branch: options.branch === undefined ? `inc/${id}` : options.branch,
     worktreePath: options.worktreePath !== undefined ? options.worktreePath : `/work/${id}`,
     activeProviderThreadId: null,
     lineage: options.providerChild
@@ -206,6 +208,63 @@ it.layer(layerTest)("ThreadIncrementProgressService", (it) => {
         worktreePath: "/work/thread:batch:00",
       });
       assert.strictEqual(typeof evidence?.workedIn, "function");
+    }),
+  );
+
+  it.effect("does not bind a review by a reused number after its increment moves", () =>
+    Effect.gen(function* () {
+      const actual = yield* Effect.promise(() =>
+        vi.importActual<typeof import("./ThreadIncrementProgress.ts")>(
+          "./ThreadIncrementProgress.ts",
+        ),
+      );
+      const reader = vi
+        .spyOn(Progress, "readThreadIncrementProgress")
+        .mockImplementation(actual.readThreadIncrementProgress);
+      const root = specweaveRoot();
+      const folder = (id: string) => NodePath.join(root, ".specweave", "increments", id);
+      try {
+        const old = "1234-accounts";
+        const other = "1234-hosting";
+        for (const id of [old, other]) {
+          NodeFS.mkdirSync(folder(id));
+          NodeFS.writeFileSync(NodePath.join(folder(id), "spec.md"), `# ${id}\n`);
+        }
+        const sql = yield* SqlClient.SqlClient;
+        const review = yield* addThread("Review eligibility for 1234", {
+          branch: null,
+          worktreePath: null,
+        });
+        const host = yield* addThread("Hosting review 1234", { branch: null, worktreePath: null });
+        yield* addRun(review, { changed: false });
+        yield* sql`INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+          VALUES ('opening', ${review}, 'user', 0, '2026-10-22T10:00:00Z', '2026-10-22T10:00:00Z',
+            ${JSON.stringify({ text: `May we review increment ${old} again?` })})`;
+        const { service } = yield* makeService(root);
+        const read = () => service.read({ projectId: PROJECT, threadIds: [review, host] });
+        assert.deepStrictEqual((yield* read()).threads, []);
+        NodeFS.renameSync(folder(old), folder("5678-accounts"));
+        yield* TestClock.adjust("6 seconds");
+        const snapshot = yield* read();
+        assert.deepStrictEqual(
+          snapshot.threads.map((t) => [t.threadId, t.incrementId, t.binding]),
+          [[host, other, "name"]],
+        );
+        assert.deepStrictEqual(snapshot.unplanned, []);
+        yield* service.link({
+          projectId: PROJECT,
+          threadId: review,
+          link: { type: "increment", incrementId: other },
+        });
+        assert.strictEqual(
+          (yield* read()).threads.find((t) => t.threadId === review)?.binding,
+          "manual",
+        );
+      } finally {
+        reader.mockRestore();
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
     }),
   );
 
