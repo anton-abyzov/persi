@@ -36,6 +36,8 @@ import java.nio.file.Files
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -776,6 +778,29 @@ class ConnectEngineTest {
         assertEquals(listOf("signOut"), account.events)
         assertEquals(1, removalChecks())
         assertNull(live.connect!!.session.lastError.value)
+    }
+
+    @Test
+    fun onlineStatusKeepsThePendingTicket() = runBlocking {
+        val requested = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val answer = ticket
+        ticket = {
+            requested.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            answer()
+        }
+        environmentStatus = """{"environmentId":"env-1","status":"online","checkedAt":"2026-01-01T00:00:00.000Z"}"""
+        val (live, model) = start()
+        try {
+            assertTrue(requested.await(10, TimeUnit.SECONDS))
+            live.refreshConnectStatuses(listOf("env-1"))
+            assertTrue(live.connect!!.session.checkedAt.containsKey("env-1"))
+        } finally {
+            release.countDown()
+        }
+        eventually { model.value.machines.singleOrNull()?.takeIf { it.status == MachineStatus.Connected } }
+        assertEquals(1, requests.count { it.first == "POST /api/auth/websocket-ticket" })
     }
 
     @Test

@@ -98,6 +98,9 @@ open class FleetCache(val directory: File) {
 
     // Last seen and thread lists
 
+    /** Read names before connecting without decoding each machine's thread list. */
+    internal fun savedNicknames(): Map<String, Map<String, MachineNicknameEntry>> = synchronized(lock) { load().nicknames }
+
     fun cached(environmentId: String): Cached = synchronized(lock) {
         val file = shellFile(environmentId)
         val snapshot = if (file.exists()) runCatching { WireJson.decodeFromString(ShellSnapshot.serializer(), file.readText()) }.getOrNull() else null

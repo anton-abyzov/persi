@@ -1,5 +1,7 @@
 package com.specwithcode.transport
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -15,6 +17,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class RetryPolicyTest {
@@ -208,6 +211,31 @@ class MachineConnectionTest {
         val status = connection.status.value
         assertTrue(status.state == MachineConnection.State.OFFLINE || status.state == MachineConnection.State.CONNECTING)
         connection.close()
+    }
+
+    @Test
+    fun onlineHintEndsBackoffButKeepsALiveSocket() = runBlocking {
+        val waiting = CompletableDeferred<Unit>()
+        val connection = MachineConnection(
+            record(), store(), http = MachineHttp(now = { clock.get() }),
+            configuration = MachineConnection.Configuration(
+                sleep = { waiting.complete(Unit); awaitCancellation() },
+                now = { clock.get() },
+            ),
+        )
+        try {
+            descriptor = { MockResponse().setResponseCode(503) }
+            connection.setActive(true)
+            withTimeout(10_000) { waiting.await() }
+            descriptor = { json(descriptorJson()) }
+            connection.machineIsOnline()
+            connection.await(MachineConnection.State.CONNECTED)
+            val socket = connection.socket.value
+            connection.machineIsOnline()
+            assertSame(socket, connection.socket.value)
+        } finally {
+            connection.close()
+        }
     }
 
     @Test

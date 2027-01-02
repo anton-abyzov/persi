@@ -2,7 +2,6 @@ package com.specwithcode.sync
 
 import com.specwithcode.transport.ConnectEnvironmentStatus
 import com.specwithcode.transport.ConnectError
-import com.specwithcode.transport.MachineConnection
 import com.specwithcode.transport.TransportException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -266,8 +265,7 @@ internal suspend fun LiveEngine.refreshConnectStatuses(ids: List<String>) {
         for ((id, result) in results) {
             val status = result.getOrNull() ?: continue
             runtime.session.checkedAt[id] = runCatching { Instant.parse(status.checkedAt) }.getOrNull() ?: Instant.now()
-            val entry = machines[id] ?: continue
-            if (status.isOnline && entry.record.enabled && entry.status.state != MachineConnection.State.CONNECTED) entry.connection.reconnect()
+            if (status.isOnline) machines[id]?.connection?.machineIsOnline()
         }
         publish()
     }

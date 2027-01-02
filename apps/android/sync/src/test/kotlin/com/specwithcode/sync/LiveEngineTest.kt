@@ -39,6 +39,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Before
 import java.io.File
+import java.net.InetAddress
 import java.nio.file.Files
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
@@ -56,6 +57,7 @@ import kotlin.test.assertTrue
  * WebSocket that answers Effect RPC requests the way the desktop server does.
  */
 class LiveEngineTest {
+    private val loopback = InetAddress.getLoopbackAddress()
     private val server = MockWebServer()
     private val requests = CopyOnWriteArrayList<String>()
 
@@ -200,7 +202,7 @@ class LiveEngineTest {
                 }
             }
         }
-        server.start()
+        server.start(loopback, 0)
         base = server.url("/").toString()
     }
 
@@ -395,7 +397,9 @@ class LiveEngineTest {
         val configuration = MachineConnection.Configuration(retry = RetryPolicy(baseDelayMillis = 20, maxDelayMillis = 100))
         val http = MachineHttp()
         val connect = account?.let {
-            ConnectRuntime(ConnectConfig("pk_test_x", base.trimEnd('/')), it, InMemoryDpopKeyStore(), credentials, http, "device-1", "Test phone")
+            // A cancelled request can make OkHttp try localhost's other address, where no relay listens.
+            val relay = server.url("/").newBuilder().host(loopback.hostAddress).build()
+            ConnectRuntime(ConnectConfig("pk_test_x", relay.toString().trimEnd('/')), it, InMemoryDpopKeyStore(), credentials, http, "device-1", "Test phone")
         }
         val live = LiveEngine(registry, credentials, "Test phone", http = http, configuration = configuration, connect = connect, fleetCache = fleetCache, handoffJournal = journal, timing = timing, preferences = preferences)
         engine = live

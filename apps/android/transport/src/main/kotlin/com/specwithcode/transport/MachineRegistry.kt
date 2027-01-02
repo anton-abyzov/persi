@@ -177,10 +177,13 @@ class MachineRegistry(val file: File) {
 
     /** Merges account discovery. Never overwrites a local pause. */
     suspend fun recordConnect(environmentId: String, label: String, route: MachineRoute): MachineRecord = mutex.withLock {
-        val list = loadLocked().toMutableList()
-        val i = list.indexOfFirst { it.environmentId == environmentId }
-        var record = (if (i >= 0 && !list[i].removed) list[i] else MachineRecord(environmentId, label, emptyList())).copy(connectRoute = route)
+        val saved = loadLocked()
+        val i = saved.indexOfFirst { it.environmentId == environmentId }
+        val current = saved.getOrNull(i)?.takeUnless { it.removed }
+        var record = (current ?: MachineRecord(environmentId, label, emptyList())).copy(connectRoute = route)
         if (record.routes.isEmpty() && label.isNotEmpty()) record = record.copy(label = label)
+        if (record == current) return@withLock record
+        val list = saved.toMutableList()
         if (i >= 0) list[i] = record else list += record
         saveLocked(list)
         record
