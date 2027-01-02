@@ -697,4 +697,154 @@ describe("unfinishedWorkContinuation regressions", () => {
       ).toBe(false);
     }
   });
+
+  it("upholds Stops across negated/deferred follow-ups and Stop buttons, allows new work and non-stop briefs, and ignores blocked or requested-stop replies (review round 4)", () => {
+    // Negated, deferred, or conditional follow-ups after "Stop." keep Stop active.
+    for (const followup of [
+      "Don't resume yet",
+      "I'll tell you when to continue",
+      "Do not resume until I say so",
+      "Don't go ahead yet",
+      "You can continue tomorrow",
+      "I don't want you to continue",
+      "No need to continue",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Stop.", { createdAt: "2027-01-01T10:00:00.000Z" }),
+            personMessage("msg-2", followup, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Understood. I have stopped.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected Stop upheld after: ${followup}`,
+      ).toBeNull();
+    }
+
+    // Standalone "You can stop now" and "No need to continue" are recognized as Stops.
+    for (const stopPhrase of [
+      "You can stop now",
+      "No need to continue",
+      "I don't want you to continue",
+    ]) {
+      expect(isUserStopOrPauseRequest(personMessage("msg-stop-r4", stopPhrase)), stopPhrase).toBe(
+        true,
+      );
+    }
+
+    // Stop button stays active after acknowledgments or negated follow-ups, but clears on a new work directive.
+    const stopButtonItem = {
+      type: "run_interrupt_request" as const,
+      runId: "run-1",
+      cause: "user_stop",
+      completedAt: "2027-01-01T10:02:00.000Z",
+      message: "Stopped by user",
+    };
+    for (const followup of ["Thanks", "Don't resume yet", "I don't want you to continue"]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            {
+              ...personMessage("msg-1", "Implement increment 2143", {
+                createdAt: "2027-01-01T10:00:00.000Z",
+              }),
+              runId: "run-1",
+            },
+            {
+              ...personMessage("msg-2", followup, { createdAt: "2027-01-01T10:05:00.000Z" }),
+              runId: "run-2",
+            },
+          ],
+          allTurnItems: [stopButtonItem],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [],
+          completedAssistantText: "Understood.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected Stop button upheld after: ${followup}`,
+      ).toBeNull();
+    }
+
+    // Later work instructions replace an earlier Stop or read-only scope limit.
+    for (const [first, second] of [
+      ["Only review T-01", "Implement the login page"],
+      ["Stop.", "Fix the login bug in the header"],
+    ] as const) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", first, { createdAt: "2027-01-01T10:00:00.000Z" }),
+            personMessage("msg-2", second, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Started the work.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        })?.kind,
+        `expected new work instruction to clear prior limit: "${first}" -> "${second}"`,
+      ).toBe("increment");
+    }
+
+    // Ordinary briefs with publication limits or UI noun lists are not Stops.
+    for (const brief of [
+      "Implement the whole increment. No PR.",
+      "Add start, stop, and pause buttons to the player",
+      "Fix the bug; cancel, retry and close must work",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", brief)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Finished T-01.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        })?.kind,
+        `expected ordinary brief to allow continuation: ${brief}`,
+      ).toBe("increment");
+    }
+
+    // Blocked causes (credits, HTTP 403) and requested-stop acknowledgments are not unblocked admissions.
+    for (const reply of [
+      "The PR remains unfinished because Codex credits ran out.",
+      "This feature is not complete yet because the API returns 403.",
+      "I stopped, as you asked. T-03 remains unfinished.",
+    ]) {
+      expect(
+        detectUnfinishedWorkAdmission(reply).matched,
+        `expected blocked or requested-stop reply not to match: ${reply}`,
+      ).toBe(false);
+    }
+  });
 });

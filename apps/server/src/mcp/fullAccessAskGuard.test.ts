@@ -240,6 +240,8 @@ describe("fullAccessAskRefusal", () => {
         "deleting worktree with unmerged commits before closing increment",
         "Deleting the old worktree with unmerged commits needs your OK before I close increment 2143.",
       ],
+      ["non-Git merge customer records", "Should I merge the two customer records now?"],
+      ["preflight against live customer server", "Run preflight against the live customer server?"],
     ] as const) {
       expect(ask(question), label).toBeNull();
     }
@@ -901,6 +903,11 @@ describe("fullAccessAskRefusal", () => {
       ["close this increment", "Close this increment?", [{ label: "Yes" }, { label: "No" }]],
       ["merge PR and squash", "Merge PR #12 and squash?", [{ label: "Yes" }, { label: "No" }]],
       ["squash and merge PR", "Squash and merge PR #12?", [{ label: "Yes" }, { label: "No" }]],
+      [
+        "fourth review round colon run it",
+        "Fourth review round on PR #12: run it?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
     ];
     for (const [label, question, options, header] of mustRefuseRoutine) {
       expect(ask(question, options, header ? { header } : undefined)?.category, label).toBe(

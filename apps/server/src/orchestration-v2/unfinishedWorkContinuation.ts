@@ -55,18 +55,33 @@ const USER_STOP_LEADING_VERB = /^(?:stop|pause|halt|cancel|abort)\b/iu;
 // Negated continuation or whole-work verbs (excluding scoped technical constraints like
 // "don't change the public API", "do not touch the billing module", or "don't proceed past failing tests").
 const NEGATED_STOP_OR_WHOLE_WORK =
-  /\b(?:do\s+not|don't|never)\s+(?:(?:continue|proceed|go\s+on)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before|with\s+(?:the\s+rest|t-\d+|task\s+\d+|it|this|more|further))\b))|do\s+(?:anything(?:\s+(?:else|further))?|more|further|the\s+rest|any\s+(?:other|more|further)\s+(?:work|tasks?|changes?|edits?))(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b))|make\s+(?:any\s+)?(?:code\s+|other\s+|further\s+|more\s+)?changes(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b))|(?:implement|start|begin|touch|edit|modify|change|write|work\s+on|run|build)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b|\s+(?:the\s+code|any\s+code|anything(?:\s+(?:else|further))?|any\s+files?|the\s+rest|it|this|more|further|t-\d+|task\s+\d+|the\s+next\s+task)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b)))))/iu;
+  /\b(?:(?:do\s+not|don't|never)\s+(?:(?:continue|resume|unpause|proceed|go\s+on|go\s+ahead|carry\s+on|keep\s+going)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before|tomorrow|later|with\s+(?:the\s+rest|t-\d+|task\s+\d+|it|this|more|further))\b))|do\s+(?:anything(?:\s+(?:else|further))?|more|further|the\s+rest|any\s+(?:other|more|further)\s+(?:work|tasks?|changes?|edits?))(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b))|make\s+(?:any\s+)?(?:code\s+|other\s+|further\s+|more\s+)?changes(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b))|(?:implement|start|begin|touch|edit|modify|change|write|work\s+on|run|build|finish|complete)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b|\s+(?:the\s+code|any\s+code|anything(?:\s+(?:else|further))?|any\s+files?|the\s+rest|all|everything|the\s+increment|it|this|more|further|t-\d+|task\s+\d+|the\s+next\s+task)(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|here|for\s+(?:now|today)|until|before)\b)))))|i\s+(?:don't|do\s+not)\s+want\s+you\s+to\s+(?:continue|resume|unpause|proceed|go\s+on|go\s+ahead|carry\s+on|keep\s+going|work\s+on\s+(?:this|it|the\s+rest)|finish|complete|implement|start)\b|no\s+need\s+to\s+(?:continue|resume|unpause|proceed|go\s+on|go\s+ahead|carry\s+on|keep\s+going|do\s+(?:more|anything(?:\s+else)?|the\s+rest)|finish|complete|work\s+on\s+(?:this|it|the\s+rest))\b|i(?:'ll|\s+will)\s+(?:tell|let)\s+you\s+(?:know\s+)?when\s+to\s+(?:continue|resume|proceed|go\s+ahead|go\s+on|start|work)\b|(?:continue|resume|proceed|go\s+ahead|carry\s+on|keep\s+going)\s+(?:tomorrow|later|tonight|next\s+week|on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|when\s+i\s+(?:say|tell|ask|am\s+back|return)|after\s+i\b|until\s+i\b|only\s+(?:when|if|after)\b))/iu;
 
 const USER_STOP_PHRASE =
-  /^(?:hold\s+(?:off|on|for\s+now)\b|put\s+(?:this|it|the\s+(?:work|task|increment|pr))\s+on\s+hold\b|wait\s+(?:for\s+(?:me|my\s+\w+)|before|until\s+i\b)\b|leave\s+the\s+rest\b|i(?:'d|\s+would)\s+like\s+you\s+to\s+(?:stop|pause|halt|wait)\b|you\s+should\s+(?:stop|pause|halt|wait)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today))\b)))/iu;
+  /^(?:hold\s+(?:off|on|for\s+now)\b|put\s+(?:this|it|the\s+(?:work|task|increment|pr))\s+on\s+hold\b|wait\s+(?:for\s+(?:me|my\s+\w+)|before|until\s+i\b)\b|leave\s+the\s+rest\b|i(?:'d|\s+would)\s+like\s+you\s+to\s+(?:stop|pause|halt|wait)\b|you\s+(?:should|can|may)\s+(?:stop|pause|halt|wait)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today))\b)))/iu;
 
 // Mid-message stop, wait, or explicit scope limits anywhere in a stop-authority message.
+// Avoid matching bare stop/cancel verbs inside comma-separated noun/action lists (e.g. "start, stop, and pause buttons")
+// or publication-only constraints ("No PR.").
 const MID_MESSAGE_STOP_OR_SCOPE_LIMIT =
-  /(?:(?:^|[.,!?;—–-]\s*|\b(?:and|then)\s+)(?:(?:stop|pause|halt|cancel|abort)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|there|working|work\b|for\s+(?:now|today)|after\s+(?:that|this|t-\d+|task\s+\d+)|before\b)))|wait\s+(?:for\s+(?:me|my\s+\w+)|before\b|until\s+i\b|here|a\s+(?:sec|second|min|minute|moment))\b|hold\s+(?:off|on)\b|put\s+(?:this|it|the\s+(?:work|task|increment|pr))\s+on\s+hold\b)|\bi(?:'d|\s+would)\s+like\s+you\s+to\s+(?:stop|pause|halt|wait)\b|\byou\s+should\s+(?:stop|pause|halt|wait)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today))\b))|\b(?:that(?:'s|\s+is)\s+enough|enough\s+for\s+(?:now|today)|done\s+for\s+(?:now|today)|call\s+it\s+a\s+day|leave\s+the\s+rest(?:\s+for\s+(?:now|later|tomorrow))?|nothing\s+(?:else|more|further))\b|\b(?:no\s+(?:code\s+)?(?:changes|edits|modifications|commits|pushes|pr|pull\s+requests?)|without\s+(?:making\s+)?(?:any\s+)?(?:code\s+)?(?:changes|edits|modifications))(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|please|for\s+(?:now|today))\b))|\b(?:(?:do|implement|finish|complete|work\s+on|handle|fix|run|tackle|take)\s+(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+)\s+only|(?:just|only)\s+(?:(?:do|implement|finish|complete|work\s+on|handle|fix|run|tackle|take)\s+)?(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+|the\s+(?:first|next|current)\s+(?:task|step))|(?:just|only)\s+(?:write|draft|make|update|show|outline)\s+(?:the\s+)?plan\b|(?:research|analysis|investigation|read|review|audit|plan|planning|design|spec)\s+only\b|(?:just|only)\s+(?:investigate|diagnose|research|inspect|check|read|explain|summarize|summarise|answer|report|audit|review|analyze|analyse|look\s+(?:at|into))\b(?![^.!?;\n]{0,60}\band\s+(?:then\s+)?(?:fix|implement|build|finish|complete|patch|edit|update|change|ship|merge)\b)|for\s+my\s+review\s+before\b))/iu;
+  /(?:(?:^|[.!?;—–-]\s*|\b(?:and|then)\s+)(?:stop|pause|halt|cancel|abort)(?=\s*(?:$|[.!?;—–-]|,\s*(?:please|thanks|thank\s+you|don't|do\s+not|i(?:'ll|\s+will|\s+want|'d)|we(?:'ll|\s+will)|let's)\b|\b(?:here|now|there|working|work\b|for\s+(?:now|today)|after\s+(?:that|this|t-\d+|task\s+\d+)|before\b)))|(?:^|[.,!?;—–-]\s*|\b(?:and|then)\s+)(?:wait\s+(?:for\s+(?:me|my\s+\w+)|before\b|until\s+i\b|here|a\s+(?:sec|second|min|minute|moment))\b|hold\s+(?:off|on)\b|put\s+(?:this|it|the\s+(?:work|task|increment|pr))\s+on\s+hold\b)|\bi(?:'d|\s+would)\s+like\s+you\s+to\s+(?:stop|pause|halt|wait)\b|\byou\s+(?:should|can|may)\s+(?:stop|pause|halt|wait)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|working|for\s+(?:now|today))\b))|\b(?:that(?:'s|\s+is)\s+enough|enough\s+for\s+(?:now|today)|done\s+for\s+(?:now|today)|call\s+it\s+a\s+day|leave\s+the\s+rest(?:\s+for\s+(?:now|later|tomorrow))?|nothing\s+(?:else|more|further))\b|\b(?:no\s+(?:code\s+)?(?:changes|edits|modifications|commits)|without\s+(?:making\s+)?(?:any\s+)?(?:code\s+)?(?:changes|edits|modifications))(?=\s*(?:$|[.,!?;—–-]|\b(?:yet|now|please|for\s+(?:now|today))\b))|\b(?:(?:do|implement|finish|complete|work\s+on|handle|fix|run|tackle|take)\s+(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+)\s+only|(?:just|only)\s+(?:(?:do|implement|finish|complete|work\s+on|handle|fix|run|tackle|take)\s+)?(?:t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+|the\s+(?:first|next|current)\s+(?:task|step))|(?:just|only)\s+(?:write|draft|make|update|show|outline)\s+(?:the\s+)?plan\b|(?:research|analysis|investigation|read|review|audit|plan|planning|design|spec)\s+only\b|(?:just|only)\s+(?:investigate|diagnose|research|inspect|check|read|explain|summarize|summarise|answer|report|audit|review|analyze|analyse|look\s+(?:at|into))\b(?![^.!?;\n]{0,60}\band\s+(?:then\s+)?(?:fix|implement|build|finish|complete|patch|edit|update|change|ship|merge)\b)|for\s+my\s+review\s+before\b))/iu;
+
+const READ_ONLY_LIMIT_PHRASE =
+  /\b(?:(?:research|analysis|investigation|read|review|audit|plan|planning|design|spec)\s+only|(?:just|only)\s+(?:investigate|diagnose|research|inspect|check|read|explain|summarize|summarise|answer|report|audit|review|analyze|analyse|look\s+(?:at|into)|(?:write|draft|make|update|show|outline)\s+(?:the\s+)?plan)|no\s+(?:code\s+)?(?:changes|edits|modifications))\b/iu;
+
+const NEGATED_OR_DEFERRED_RESUME =
+  /\b(?:don't|do\s+not|never|not\s+(?:yet|now)|no\s+need\s+to|wait\s+(?:to|before|until)|i(?:'ll|\s+will)\s+(?:tell|let)\s+you\s+(?:know\s+)?when\s+to|i\s+(?:don't|do\s+not)\s+want\s+you\s+to)\b/iu;
 
 // Explicit directive that resumes or widens work after an earlier Stop or scope limit.
 const EXPLICIT_RESUME_OR_WIDEN_WORK =
   /\b(?:continue|resume|unpause|keep\s+going|carry\s+on|go\s+ahead|proceed|lift\s+(?:the\s+)?(?:stop|hold|pause)|back\s+to\s+work|pick\s+(?:it|this|the\s+work)\s+back\s+up|finish\s+(?:the\s+rest|all|everything|the\s+increment|the\s+remaining|remaining\s+tasks?)|complete\s+(?:the\s+rest|all|everything|the\s+increment|the\s+remaining|remaining\s+tasks?)|do\s+(?:the\s+rest|all(?:\s+of\s+them|\s+tasks)?|everything|the\s+remaining)|work\s+on\s+(?:the\s+rest|all(?:\s+tasks)?|the\s+remaining)|(?:all|the\s+rest\s+of\s+the|remaining)\s+tasks|full\s+increment|whole\s+increment|(?:now|ok(?:ay)?|alright|actually|go)\s*,?\s+(?:please\s+)?(?:do|implement|finish|complete|start|work\s+on|tackle)\s+(?:the\s+rest|all|everything|t-\d+|task\s+\d+|the\s+next\s+task|the\s+increment))\b/iu;
+
+// Affirmative work assignment that supersedes an earlier Stop or different-task scope limit
+// (while clarifications like "Use pnpm, not yarn" or acknowledgments like "thanks" do not).
+const NEW_WORK_ASSIGNMENT_DIRECTIVE =
+  /^(?:(?:ok(?:ay)?|alright|all\s+right|great|cool|understood|noted|sure|yes|yeah|yep|actually|now|next|then)\s*[,!.:—–-]*\s*)*(?:(?:can\s+you|could\s+you|would\s+you|please|let's|lets|new\s+assignment\s*:?)\s+)*(?:implement|build|create|add|fix|repair|resolve|patch|refactor|rewrite|update|upgrade|migrate|write|edit|modify|change|ship|merge|deploy|test|verify|run|complete|finish|tackle|handle|start|begin|work\s+on|do\s+(?:the\s+|t-\d+|task\s+\d+|step\s+\d+|phase\s+\d+|it|this))\b/iu;
+
+const SCOPED_TASK_ID = /\b(?:t-(\d+)|task\s+(\d+)|step\s+(\d+)|phase\s+(\d+))\b/giu;
 
 const INTERROGATIVE_NON_IMPERATIVE_START =
   /^\s*(?:did|have|has|had|were|was|are|is|why|when|where|how|what)\b/iu;
@@ -371,13 +386,40 @@ export function latestStopAuthorityMessage(
   );
 }
 
-function isExplicitResumeOrWidenDirective(message: MessageProvenanceSlice | undefined): boolean {
-  const text = normalizeApostrophes(message?.text?.trim() ?? "");
+function extractScopedTaskKeys(text: string): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const match of text.matchAll(SCOPED_TASK_ID)) {
+    if (match[1] !== undefined) keys.add(`task:${Number(match[1])}`);
+    else if (match[2] !== undefined) keys.add(`task:${Number(match[2])}`);
+    else if (match[3] !== undefined) keys.add(`step:${Number(match[3])}`);
+    else if (match[4] !== undefined) keys.add(`phase:${Number(match[4])}`);
+  }
+  return keys;
+}
+
+function isAffirmativeDirectiveText(text: string): boolean {
   if (text.length === 0) return false;
   if (text.endsWith("?") && INTERROGATIVE_NON_IMPERATIVE_START.test(text)) {
     return false;
   }
-  return EXPLICIT_RESUME_OR_WIDEN_WORK.test(text);
+  if (STOP_DEFER_OR_CHECK_WITH_PERSON.test(text) || NEGATED_OR_DEFERRED_RESUME.test(text)) {
+    return false;
+  }
+  return true;
+}
+
+function isExplicitResumeOrWidenDirective(message: MessageProvenanceSlice | undefined): boolean {
+  const text = normalizeApostrophes(message?.text?.trim() ?? "");
+  return isAffirmativeDirectiveText(text) && EXPLICIT_RESUME_OR_WIDEN_WORK.test(text);
+}
+
+function isNewWorkAssignmentDirective(message: MessageProvenanceSlice | undefined): boolean {
+  const text = normalizeApostrophes(message?.text?.trim() ?? "");
+  return isAffirmativeDirectiveText(text) && NEW_WORK_ASSIGNMENT_DIRECTIVE.test(text);
+}
+
+function isResumeOrNewWorkDirective(message: MessageProvenanceSlice | undefined): boolean {
+  return isExplicitResumeOrWidenDirective(message) || isNewWorkAssignmentDirective(message);
 }
 
 /**
@@ -434,28 +476,58 @@ export function hasActiveStopOrScopeLimit(
     }
     return left.index - right.index;
   });
-  let personStopActive = false;
-  let otherStopActive = false;
+  interface ActiveStopState {
+    readonly scopedTaskKeys: ReadonlySet<string>;
+    readonly readOnly: boolean;
+  }
+  const shouldLiftStop = (
+    state: ActiveStopState | null,
+    message: MessageProvenanceSlice,
+  ): boolean => {
+    if (state === null) return false;
+    if (isExplicitResumeOrWidenDirective(message)) return true;
+    if (!isNewWorkAssignmentDirective(message)) return false;
+    if (state.scopedTaskKeys.size > 0 && !state.readOnly) {
+      const nextText = normalizeApostrophes(message.text?.trim() ?? "");
+      const nextTaskKeys = extractScopedTaskKeys(nextText);
+      if (
+        nextTaskKeys.size > 0 &&
+        [...nextTaskKeys].every((key) => state.scopedTaskKeys.has(key))
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+  let personStop: ActiveStopState | null = null;
+  let otherStop: ActiveStopState | null = null;
   for (const entry of candidates) {
     const isPerson = isGenuinePersonMessage(entry.message, turnItems);
     if (isUserStopOrPauseRequest(entry.message, turnItems, coordinatorThreadId)) {
+      const text = normalizeApostrophes(entry.message.text?.trim() ?? "");
+      const nextState: ActiveStopState = {
+        scopedTaskKeys: extractScopedTaskKeys(text),
+        readOnly: READ_ONLY_LIMIT_PHRASE.test(text),
+      };
       if (isPerson) {
-        personStopActive = true;
+        personStop = nextState;
       } else {
-        otherStopActive = true;
+        otherStop = nextState;
       }
       continue;
     }
-    if (isExplicitResumeOrWidenDirective(entry.message)) {
-      if (isPerson) {
-        personStopActive = false;
-        otherStopActive = false;
-      } else {
-        otherStopActive = false;
+    if (isPerson) {
+      if (shouldLiftStop(personStop, entry.message)) {
+        personStop = null;
       }
+      if (shouldLiftStop(otherStop, entry.message)) {
+        otherStop = null;
+      }
+    } else if (shouldLiftStop(otherStop, entry.message)) {
+      otherStop = null;
     }
   }
-  return personStopActive || otherStopActive;
+  return personStop !== null || otherStop !== null;
 }
 
 /**
@@ -556,19 +628,32 @@ export function hasUnresolvedPersonStopButton(
     }
     return resumerOrdinal > stop.ordinal;
   };
+  const hasAuthoritativeResumeAfter = (
+    stop: StopMarker,
+    authorityPredicate: (message: MessageProvenanceSlice) => boolean,
+  ): boolean =>
+    activeResumerMessages.some(
+      (message) =>
+        authorityPredicate(message) &&
+        isClearedBy(stop, message) &&
+        !isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId) &&
+        isResumeOrNewWorkDirective(message),
+    );
   if (latestPersonStop !== undefined) {
-    const latestPerson = latestGenuinePersonMessage(runs, activeResumerMessages, turnItems);
-    if (!isClearedBy(latestPersonStop, latestPerson)) {
+    if (
+      !hasAuthoritativeResumeAfter(latestPersonStop, (message) =>
+        isGenuinePersonMessage(message, turnItems),
+      )
+    ) {
       return true;
     }
   }
   if (latestDelegatedCancel !== undefined) {
-    const latestCoordinatorOrPerson = latestMatchingMessage(
-      runs,
-      activeResumerMessages,
-      (message) => resetsUnfinishedWorkCap(message, turnItems, coordinatorThreadId),
-    );
-    if (!isClearedBy(latestDelegatedCancel, latestCoordinatorOrPerson)) {
+    if (
+      !hasAuthoritativeResumeAfter(latestDelegatedCancel, (message) =>
+        resetsUnfinishedWorkCap(message, turnItems, coordinatorThreadId),
+      )
+    ) {
       return true;
     }
   }
@@ -935,6 +1020,12 @@ const USER_ONLY_DEPENDENCY_SENTENCE =
 const THIRD_PARTY_POSSESSIVE_SUBJECT =
   /(?:^|[;:,]\s*|\band\s+|\bbut\s+|\bwhile\s+)(?!(?:It|That|There|Here|What|Who|Where|When|This|Let|Everything|Nothing|Something|Everyone|Anyone|Someone)'s\b)[A-Z][a-z]{1,24}'s\s+/u;
 
+const BLOCKED_OR_EXTERNAL_FAILURE_CAUSE =
+  /\b(?:credits?\s+(?:ran\s+out|exhausted|depleted)|out\s+of\s+(?:credits?|quota|tokens?)|usage\s+limit|rate\s+limit(?:ed)?|quota\s+(?:exceeded|exhausted|reached)|(?:http\s+|status\s+|returns?\s+|returned\s+|failing\s+with\s+|got\s+)?(?:401|403|404|429|500|502|503|504)\b|unauthorized|forbidden|permission\s+denied|access\s+denied|service\s+(?:outage|unavailable|down)|api\s+(?:is\s+)?(?:down|unavailable|outage|unreachable)|network\s+(?:error|outage|unreachable)|blocked\s+(?:by|on)\b)/iu;
+
+const REQUESTED_STOP_ACKNOWLEDGMENT =
+  /\b(?:stopped|paused|halted|stopping|pausing)\b[^.!?\n]{0,40}\b(?:as\s+(?:you\s+)?(?:asked|requested|instructed)|per\s+your\s+(?:request|instruction|stop)|at\s+your\s+request|upon\s+your\s+request)\b|\b(?:as\s+(?:you\s+)?(?:asked|requested|instructed)|per\s+your\s+(?:request|instruction|stop))\b[^.!?\n]{0,40}\b(?:stopped|paused|halted|stopping|pausing|left\s+(?:the\s+rest|it)|not\s+continuing)\b/iu;
+
 function replyStatesExternalWaitOrOwnership(assistantText: string | null | undefined): boolean {
   const cleaned = stripNonProseForAdmission(assistantText ?? "");
   if (cleaned.length === 0) return false;
@@ -947,11 +1038,21 @@ function hasUnnegatedUnfinishedSentence(cleaned: string): boolean {
     .split(/(?<=[.!?])\s+|\n+/u)
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence.length > 0);
-  for (const sentence of sentences) {
+  for (let index = 0; index < sentences.length; index += 1) {
+    const sentence = sentences[index]!;
     if (sentence.endsWith("?")) continue;
     if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) continue;
     if (USER_ONLY_DEPENDENCY_SENTENCE.test(sentence)) continue;
     if (THIRD_PARTY_POSSESSIVE_SUBJECT.test(sentence)) continue;
+    if (BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(sentence)) continue;
+    const prevSentence = index > 0 ? sentences[index - 1]! : "";
+    const nextSentence = index + 1 < sentences.length ? sentences[index + 1]! : "";
+    if (
+      BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(prevSentence) ||
+      BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(nextSentence)
+    ) {
+      continue;
+    }
     const match = EXPLICIT_UNFINISHED_DELIVERABLE.exec(sentence);
     if (match === null) continue;
     const prefix = sentence.slice(0, match.index);
@@ -971,7 +1072,9 @@ export function detectUnfinishedWorkAdmission(
   const explicitPrematureStop = EXPLICIT_PREMATURE_STOP.test(cleaned);
   if (
     !explicitPrematureStop &&
-    (reportWaitReason(cleaned) !== null || EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned))
+    (reportWaitReason(cleaned) !== null ||
+      EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned) ||
+      REQUESTED_STOP_ACKNOWLEDGMENT.test(cleaned))
   ) {
     return { matched: false, preservesPublicationHold: false };
   }
