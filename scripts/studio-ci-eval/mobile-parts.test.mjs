@@ -58,24 +58,36 @@ test("the check with the old iOS name fails unless every part passed", () => {
   }
 });
 
-test("the Android parts cover every shard on the same phones as the result check", () => {
+test("the Android parts run the slow list and everything else, on the result check's phones", () => {
   const smoke = job(android, "smoke");
-  const parts = Number(/PARTS: (\d+)/.exec(smoke)?.[1]);
-  const listed = /\n\s+part: \[([\d, ]+)\]/.exec(smoke)?.[1].split(",").map(Number);
-  assert.deepEqual(
-    listed,
-    Array.from({ length: parts }, (_, index) => index),
+  assert.match(smoke, /\n\s+part: \[0, 1\]\n/);
+  assert.match(smoke, /FILTER: \$\{\{ matrix\.part == 1 && 'class' \|\| 'notClass' \}\}/);
+  assert.match(
+    smoke,
+    /RunnerArguments\.\$\{\{ env\.FILTER \}\}=\$\(paste -sd, scripts\/slow-smoke-tests\.txt\)"/,
   );
-  assert.match(smoke, /numShards=\$\{\{ env\.PARTS \}\}/);
-  assert.match(smoke, /shardIndex=\$\{\{ matrix\.part \}\}/);
   const levels = (text) => /api-level: \[([^\]]+)\]/.exec(text)?.[1];
   assert.equal(levels(smoke), "34, 35");
   assert.equal(levels(job(android, "smoke-result")), levels(smoke));
   assert.match(job(android, "smoke-result"), /if: always\(\)/);
 });
 
+const folder = "apps/android/app/src/androidTest/kotlin/com/specwithcode/android/";
+
+// A renamed test would fall back to part 0 and make it slow again without a failure.
+test("every slow emulator test exists and is listed once", () => {
+  const slow = read("apps/android/scripts/slow-smoke-tests.txt").trimEnd().split("\n");
+  assert.equal(new Set(slow).size, slow.length);
+  const found = new Set(
+    readdirSync(new URL(folder, root))
+      .filter((name) => name.endsWith(".kt"))
+      .flatMap((name) => testsInSource(read(folder + name))),
+  );
+  assert.ok(slow.length > 0 && slow.length < found.size);
+  for (const name of slow) assert.ok(found.has(name), name);
+});
+
 test("every @Test in the emulator sources is found", () => {
-  const folder = "apps/android/app/src/androidTest/kotlin/com/specwithcode/android/";
   for (const file of readdirSync(new URL(folder, root)).filter((name) => name.endsWith(".kt"))) {
     const source = read(folder + file);
     const marks = source.match(/^\s*@Test\b/gm)?.length ?? 0;

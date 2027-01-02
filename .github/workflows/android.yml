@@ -190,10 +190,12 @@ jobs:
       fail-fast: false
       matrix:
         api-level: [34, 35]
-        # Zero-based, as the Android test runner counts. PARTS below is how many there are.
+        # Part 1 runs the tests in scripts/slow-smoke-tests.txt, about half of the time. Part 0 runs
+        # every other test, new ones included. The test runner's own shards go by a hash of the name,
+        # which left one part twice as long as the other.
         part: [0, 1]
     env:
-      PARTS: 2
+      FILTER: ${{ matrix.part == 1 && 'class' || 'notClass' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -243,7 +245,7 @@ jobs:
           # waits for both, and has Android stop such an app instead of asking. The last lines say who had focus.
           script: |
             ./scripts/ready-test-phone.sh
-            ./gradlew --console=plain :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.numShards=${{ env.PARTS }} -Pandroid.testInstrumentationRunnerArguments.shardIndex=${{ matrix.part }}; code=$?; timeout 30 adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; timeout 30 adb shell dumpsys activity lastanr | head -n 20; exit $code
+            ./gradlew --console=plain :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.${{ env.FILTER }}=$(paste -sd, scripts/slow-smoke-tests.txt)"; code=$?; timeout 30 adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'; timeout 30 adb shell dumpsys activity lastanr | head -n 20; exit $code
 
       - name: Upload test results
         if: always()
