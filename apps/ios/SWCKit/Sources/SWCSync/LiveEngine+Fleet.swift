@@ -8,7 +8,7 @@ import SWCWire
 extension LiveEngine {
   // MARK: - Saved thread lists
 
-  func loadFleetCache() async {
+  func loadFleetCache(preloaded: [String: FleetCache.Cached]? = nil) async {
     guard let fleetCache else { return }
     fleetNames = await fleetCache.labels()
     if let saved = await fleetCache.savedHome() {
@@ -19,11 +19,21 @@ extension LiveEngine {
       fleetHome = [first]
       await fleetCache.setHome(fleetHome)
     }
+    let envIds = Array(machines.keys)
+    let allCached: [String: FleetCache.Cached]
+    if let preloaded {
+      allCached = preloaded
+    } else {
+      allCached = await fleetCache.preload(environmentIds: envIds)
+    }
     for entry in machines.values {
-      let cached = await fleetCache.cached(entry.environmentId)
-      if entry.snapshot == nil { entry.cachedSnapshot = cached.snapshot }
+      guard let cached = allCached[entry.environmentId] else { continue }
+      if entry.snapshot == nil, let snapshot = cached.snapshot {
+        entry.cachedSnapshot = snapshot
+      }
       if entry.lastSeenAt == nil { entry.lastSeenAt = cached.lastSeenAt }
-      entry.cachedAideEnabled = cached.aideEnabled
+      if entry.cachedAideEnabled == nil { entry.cachedAideEnabled = cached.aideEnabled }
+      if entry.cachedNicknames == nil { entry.cachedNicknames = cached.nicknames }
     }
   }
 
@@ -68,6 +78,74 @@ extension LiveEngine {
     for entry in machines.values where entry.isOnline && entry.snapshot != nil {
       markSeen(entry)
     }
+    // Persist every open synchronized conversation and the compact Frame-0 launch bundle.
+    for controller in controllers.values {
+      persistControllerIfSynchronized(controller)
+    }
+    persistLaunchSnapshot(immediate: true)
+  }
+
+  /// Schedules (or immediately writes) the compact Frame-0 `LaunchSnapshot`.
+  /// Never called on streaming deltas; triggered on synchronized catch-up,
+  /// turn completion, session close, and backgrounding.
+  func persistLaunchSnapshot(immediate: Bool = false) {
+    guard let launchStore else { return }
+    launchSaveTask?.cancel()
+    if immediate {
+      launchSaveTask = nil
+      let snapshot = buildLaunchSnapshot()
+      Task {
+        let gen = await launchStore.currentGeneration()
+        _ = await launchStore.save(snapshot, expectedGeneration: gen)
+      }
+      return
+    }
+    launchSaveTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(500))
+      guard !Task.isCancelled, let self, let launchStore = self.launchStore else { return }
+      self.launchSaveTask = nil
+      let snapshot = self.buildLaunchSnapshot()
+      let gen = await launchStore.currentGeneration()
+      _ = await launchStore.save(snapshot, expectedGeneration: gen)
+    }
+  }
+
+  func buildLaunchSnapshot() -> LaunchSnapshot {
+    var lastSeen: [String: Date] = [:]
+    var aideEnabled: [String: Bool] = [:]
+    var nicknames: [String: [String: MachineNicknameEntry]] = [:]
+    var shells: [String: ShellSnapshot] = [:]
+
+    for entry in machines.values {
+      let env = entry.environmentId
+      if let seen = entry.lastSeenAt { lastSeen[env] = seen }
+      if let aide = entry.settings?.aideEnabled ?? entry.cachedAideEnabled { aideEnabled[env] = aide }
+      if let names = entry.settings?.machineNicknames ?? entry.cachedNicknames { nicknames[env] = names }
+      if let shell = entry.snapshot ?? entry.cachedSnapshot { shells[env] = shell }
+    }
+
+    let target = lastOpenedTarget
+    var lastThread: CachedThreadSnapshot?
+    if let target {
+      if let controller = controllers[target], let projection = controller.projection {
+        lastThread = cachedThreadSnapshot(for: controller, projection: projection)
+      } else if let prehydrated = prehydratedThreads[target] {
+        lastThread = prehydrated
+      }
+    }
+
+    return LaunchSnapshot(
+      savedAt: Date(),
+      home: fleetHome,
+      dismissed: [],
+      labels: fleetNames,
+      lastSeen: lastSeen,
+      aideEnabled: aideEnabled,
+      nicknames: nicknames,
+      shells: shells,
+      lastTarget: target,
+      lastThread: lastThread
+    )
   }
 
   // MARK: - Linking the fleet

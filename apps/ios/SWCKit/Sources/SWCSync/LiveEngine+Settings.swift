@@ -54,7 +54,19 @@ extension LiveEngine {
   /// A removed machine is not paired again from another machine's fleet.
   public func removeMachine(id: String) {
     guard let entry = machines.removeValue(forKey: id) else { return }
+    launchSaveTask?.cancel()
+    launchSaveTask = nil
+    prehydratedThreads = prehydratedThreads.filter { $0.key.environmentId != id }
+    if lastOpenedTarget?.environmentId == id { lastOpenedTarget = nil }
+    let remainingMachines = !machines.isEmpty
+    let threadCache = self.threadCache
+    let launchStore = self.launchStore
     if let fleetCache { Task { await fleetCache.dismiss(id) } }
+    Task {
+      await threadCache?.removeAll(for: id)
+      await launchStore?.clear()
+    }
+    if remainingMachines { persistLaunchSnapshot() }
     fleetHome.remove(id)
     machineOrder.removeAll { $0 == id }
     entry.cancel()

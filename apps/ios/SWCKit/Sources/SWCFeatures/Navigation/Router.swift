@@ -1028,8 +1028,9 @@ final class AppRouter {
       }
     }
     if let thread = saved.thread, saved.root != .thread(thread) {
+      let hasCachedSession = model.cachedSession(for: .thread(thread))?.isLoaded == true
       switch model.threadExists(thread) {
-      case nil where model.isLoading:
+      case nil where model.isLoading && !hasCachedSession:
         return false
       case false?:
         break
@@ -1053,7 +1054,9 @@ final class AppRouter {
       switch model.threadExists(ref) {
       case true?: return .ready
       case false?: return .gone
-      case nil: return model.isLoading ? .waiting : .ready
+      case nil:
+        if model.cachedSession(for: .thread(ref))?.isLoaded == true { return .ready }
+        return model.isLoading ? .waiting : .ready
       }
     }
     if isValid(target, in: model) { return .ready }

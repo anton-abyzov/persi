@@ -110,6 +110,7 @@ public final class LiveEngine: AppEngine {
   }
 
   static let log = Logger(subsystem: "com.specwithcode.ios", category: "engine")
+  static let startupSignposter = OSSignposter(subsystem: "com.specwithcode.ios", category: "startup")
 
   let registry: MachineRegistry
   let credentials: any CredentialStore
@@ -150,6 +151,17 @@ public final class LiveEngine: AppEngine {
   let connect: ConnectRuntime?
   /// Thread lists and last-seen times kept for unreachable machines.
   let fleetCache: FleetCache?
+  /// Bounded on-device LRU cache of recent thread projections (display-only).
+  let threadCache: ThreadSnapshotCache?
+  /// Compact <= 64 KiB Frame-0 startup bundle (`Fleet/launch.json`).
+  let launchStore: LaunchSnapshotStore?
+  /// Pre-hydrated thread snapshots loaded synchronously from `LaunchSnapshot`
+  /// on Frame 0 so the first `open(session)` adopts them without a disk hop.
+  var prehydratedThreads: [ChatTarget: CachedThreadSnapshot] = [:]
+  /// Most recently opened chat target, saved into `LaunchSnapshot`.
+  var lastOpenedTarget: ChatTarget?
+  /// Debounced task that persists `LaunchSnapshot`.
+  var launchSaveTask: Task<Void, Never>?
   let handoffJournal: HandoffJournal
   /// Names of machines known from a fleet roster, by environment id.
   var fleetNames: [String: String] = [:]
@@ -186,6 +198,8 @@ public final class LiveEngine: AppEngine {
     options: Options = Options(),
     connect: ConnectRuntime? = nil,
     fleetCache: FleetCache? = nil,
+    threadCache: ThreadSnapshotCache? = nil,
+    launchStore: LaunchSnapshotStore? = nil,
     handoffDefaults: UserDefaults? = nil,
     aideSeatDefaults: UserDefaults? = nil
   ) {
@@ -196,6 +210,8 @@ public final class LiveEngine: AppEngine {
     self.options = options
     self.connect = connect
     self.fleetCache = fleetCache
+    self.threadCache = threadCache ?? fleetCache.map { ThreadSnapshotCache(fleetDirectory: $0.directory) }
+    self.launchStore = launchStore ?? fleetCache.map { LaunchSnapshotStore(fleetDirectory: $0.directory) }
     self.handoffJournal = HandoffJournal(defaults: handoffDefaults)
     self.aideSeats = AideSeatStore(defaults: aideSeatDefaults)
   }
@@ -223,10 +239,11 @@ public final class LiveEngine: AppEngine {
     self.model = model
     if options.monitorsNetwork { startPathMonitor() }
     if let connect { model.connect = ConnectState(methods: ConnectSignInMethod.offered(by: connect.account.config), user: connect.wasRemoved ? nil : connect.account.currentUser, wasRemoved: connect.wasRemoved) }
-    Task {
-      await bootstrap()
-      await startConnect()
-    }
+    prehydrateFromLaunchSnapshot(into: model)
+    // Run registry/cache bootstrap and Connect sign-in restoration concurrently
+    // so neither stalls the other on cold start.
+    Task { await bootstrap() }
+    Task { await startConnect() }
     if let connect {
       Task { [weak self] in
         guard let thumbprint = try? await connect.relay.thumbprint() else { return }
@@ -243,26 +260,116 @@ public final class LiveEngine: AppEngine {
     }
   }
 
-  func bootstrap() async {
-    for record in await registry.all() {
-      // Read before the machine connects: its first answer builds on these.
-      let nicknames = await fleetCache?.cached(record.environmentId).nicknames
-      guard machines[record.environmentId] == nil else { continue }
-      adoptLegacyCredential(record)
-      addMachine(record, credential: credentials.bestCredential(for: record))
-      machines[record.environmentId]?.cachedNicknames = nicknames
+  /// Synchronous Frame-0 pre-hydration from `machines.json` (sole source of truth)
+  /// and `Fleet/launch.json` (<= 64 KiB). Populates `model` before the first frame
+  /// renders while keeping `model.isLoading = true` and connecting grace armed.
+  private func prehydrateFromLaunchSnapshot(into model: AppModel) {
+    guard let launchStore else { return }
+    let signpost = Self.startupSignposter.beginInterval("PrehydrateFrame0")
+    defer { Self.startupSignposter.endInterval("PrehydrateFrame0", signpost) }
+
+    let records = MachineRegistry.readSync(from: registry.fileURL)
+    guard !records.isEmpty else { return }
+    guard let launch = LaunchSnapshotStore.readSync(from: launchStore.fleetDirectory) else { return }
+
+    let registeredIds = Set(records.map(\.environmentId))
+    fleetNames = launch.labels
+    fleetHome = launch.home.intersection(registeredIds)
+    if fleetHome.isEmpty, let first = Self.firstPairedByHand(records) {
+      fleetHome = [first]
     }
-    await loadFleetCache()
+
+    for record in records {
+      let env = record.environmentId
+      guard machines[env] == nil else { continue }
+      let entry = addMachine(record, credential: nil, startConnection: false)
+      entry.cachedSnapshot = launch.shells[env]
+      entry.cachedNicknames = launch.nicknames[env]
+      entry.cachedAideEnabled = launch.aideEnabled[env]
+      entry.lastSeenAt = launch.lastSeen[env]
+    }
+
+    publishNow()
+
+    if let target = launch.lastTarget,
+       let lastThread = launch.lastThread,
+       let entry = machines[target.environmentId] {
+      prehydratedThreads[target] = lastThread
+      lastOpenedTarget = target
+      let session = model.session(for: target)
+      applyCachedThread(lastThread, to: session, entry: entry)
+    }
+  }
+
+  func bootstrap() async {
+    let signpost = Self.startupSignposter.beginInterval("Bootstrap")
+    defer { Self.startupSignposter.endInterval("Bootstrap", signpost) }
+
+    let records = await registry.all()
+    let envIds = records.map(\.environmentId)
+    let fleetCache = self.fleetCache
+    // Decode full FleetCache shells concurrently off the main actor while
+    // Keychain credentials are read and sockets start dialing.
+    let preloadTask = Task { () -> [String: FleetCache.Cached]? in
+      await fleetCache?.preload(environmentIds: envIds)
+    }
+
+    let credentials = self.credentials
+    let resolved: [(MachineRecord, MachineCredential?)] = await Task.detached(priority: .userInitiated) {
+      records.map { record in
+        Self.adoptLegacyCredential(record, in: credentials)
+        return (record, credentials.bestCredential(for: record))
+      }
+    }.value
+
+    let liveIds = Set(records.map(\.environmentId))
+    for env in Array(machines.keys) where !liveIds.contains(env) {
+      if let stale = machines[env], !stale.connectionStarted {
+        machines.removeValue(forKey: env)
+        machineOrder.removeAll { $0 == env }
+        stale.cancel()
+      }
+    }
+
+    for (record, credential) in resolved {
+      let env = record.environmentId
+      if let existing = machines[env] {
+        // Reconcile pre-hydrated entries with real credentials and start dialing
+        // immediately, before waiting for full FleetCache shell decoding.
+        guard !existing.connectionStarted else { continue }
+        existing.record = record
+        existing.permissions = credential?.permissions
+        existing.tokenDaysLeft = credential?.daysLeft()
+        existing.answered = existing.answered || !record.enabled
+        if active {
+          existing.connectionStarted = true
+          let connection = existing.connection
+          Task {
+            await connection.update(record)
+            await connection.setActive(true)
+          }
+        }
+      } else {
+        addMachine(record, credential: credential)
+      }
+    }
+
+    let preloaded = await preloadTask.value
+    await loadFleetCache(preloaded: preloaded)
     publishNow()
   }
 
   /// A token saved before tokens were bound to their route belongs to the
   /// machine's only saved route; with several, its issuer is unknown.
-  func adoptLegacyCredential(_ record: MachineRecord) {
+  nonisolated static func adoptLegacyCredential(_ record: MachineRecord, in credentials: any CredentialStore) {
     let saved = record.routes.filter { !$0.learned }
     guard saved.count == 1, let route = saved.first,
           (try? credentials.credential(for: route, of: record.environmentId)) == nil else { return }
     _ = try? credentials.adoptLegacyCredential(for: record.environmentId, issuer: route.issuer)
+  }
+
+  func adoptLegacyCredential(_ record: MachineRecord) {
+    Self.adoptLegacyCredential(record, in: credentials)
   }
 
   public func setActive(_ value: Bool) {
@@ -288,6 +395,7 @@ public final class LiveEngine: AppEngine {
       scheduleGraceExpiry()
     }
     for entry in machines.values {
+      if value { entry.connectionStarted = true }
       let connection = entry.connection
       // Tasks may run out of order; each applies the latest flag.
       Task { [weak self] in await connection.setActive(self?.active ?? value) }
@@ -327,7 +435,7 @@ public final class LiveEngine: AppEngine {
   // MARK: - Machines
 
   @discardableResult
-  func addMachine(_ record: MachineRecord, credential: MachineCredential?) -> MachineEntry {
+  func addMachine(_ record: MachineRecord, credential: MachineCredential?, startConnection: Bool = true) -> MachineEntry {
     let connection = MachineConnection(record: record, credentials: credentials, http: http, connector: connector, configuration: options.connection, authorizer: connect?.authorizer)
     let entry = MachineEntry(record: record, connection: connection)
     entry.permissions = credential?.permissions
@@ -350,7 +458,10 @@ public final class LiveEngine: AppEngine {
     if active {
       startConnectingGrace(entry)
       scheduleGraceExpiry()
-      Task { await connection.setActive(true) }
+      if startConnection {
+        entry.connectionStarted = true
+        Task { await connection.setActive(true) }
+      }
     }
     return entry
   }
@@ -461,6 +572,7 @@ public final class LiveEngine: AppEngine {
       Task { await socket.close() }
       return
     }
+    Self.startupSignposter.emitEvent("SocketConnected", "\(env, privacy: .public)")
     entry.socket = socket
     entry.settingsAreLive = false
     entry.configTask?.cancel()
@@ -567,7 +679,23 @@ public final class LiveEngine: AppEngine {
     if update.snapshot != nil { entry.cachedSnapshot = nil }
     entry.isSynchronized = update.isSynchronized
     if update.caughtUp { entry.caughtUpAt = Date() }
-    if update.isSynchronized { saveShellIfDue(entry) }
+    if update.isSynchronized {
+      saveShellIfDue(entry)
+      if let snapshot = update.snapshot, let threadCache {
+        var keptIds = Set(snapshot.threads.map(\.id))
+        for archived in snapshot.archivedThreads { keptIds.insert(archived.id) }
+        for project in snapshot.projects {
+          if !project.coordinatorThreadId.isEmpty { keptIds.insert(project.coordinatorThreadId) }
+          if let named = project.workspaceSettings?.coordinatorThreadId, !named.isEmpty { keptIds.insert(named) }
+        }
+        let env = entry.environmentId
+        Task { await threadCache.prune(environmentId: env, keepingThreadIds: keptIds) }
+      }
+      if first || update.caughtUp {
+        Self.startupSignposter.emitEvent("ShellSynced", "\(entry.environmentId, privacy: .public)")
+        persistLaunchSnapshot()
+      }
+    }
     if update.snapshot != nil || update.isSynchronized { entry.answered = true }
     if first { pumpSessions(on: entry.environmentId) }
     schedulePublish()
@@ -841,6 +969,8 @@ final class MachineEntry {
   /// When a shell subscription last finished catching up (a foreground resync
   /// included), so the phone knows its thread list is current since then.
   var caughtUpAt: Date?
+  /// True once `connection.setActive(true)` has been kicked off for this entry.
+  var connectionStarted = false
   /// The machine answered once, or failed; `isLoading` waits for this.
   var answered = false
   /// Until then the machine, not connected yet, reads "Connecting" while its
@@ -946,6 +1076,18 @@ final class MachineEntry {
 
   func thread(_ id: String) -> ThreadShell? {
     snapshot?.threads.first { $0.id == id }
+  }
+
+  /// Live project if available, falling back to the cached shell snapshot.
+  /// Never used for deletion/gone verdicts.
+  func effectiveProject(_ id: String) -> ProjectShell? {
+    project(id) ?? cachedSnapshot?.projects.first { $0.id == id }
+  }
+
+  /// Live thread if available, falling back to the cached shell snapshot.
+  /// Never used for deletion/gone verdicts.
+  func effectiveThread(_ id: String) -> ThreadShell? {
+    thread(id) ?? cachedSnapshot?.threads.first { $0.id == id }
   }
 
   func cancel() {

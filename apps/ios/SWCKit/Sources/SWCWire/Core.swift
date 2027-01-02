@@ -97,15 +97,192 @@ public enum WireCoding {
   private static let lock = NSLock()
 
   /// Parses `DateTimeUtc` (always with milliseconds) and lenient `IsoDateTime` strings.
+  /// Uses a lock-free pure-Swift RFC3339 fast path for common timestamps and falls back
+  /// to `ISO8601DateFormatter` for unusual forms.
   public static func parseDate(_ s: String) -> Date? {
+    if let fast = parseRFC3339Fast(s) { return fast }
     lock.lock(); defer { lock.unlock() }
     return isoFractional.date(from: s) ?? isoPlain.date(from: s)
   }
 
   /// Formats like JavaScript `Date.toISOString()`: UTC with milliseconds.
   public static func formatDate(_ d: Date) -> String {
+    if let fast = formatUTCWithMillisecondsFast(d) { return fast }
     lock.lock(); defer { lock.unlock() }
     return isoFractional.string(from: d)
+  }
+
+  /// Lock-free RFC3339 parser for `YYYY-MM-DD[T|t| ]HH:MM:SS[.frac](Z|z|[+|-]HH:MM)`.
+  /// Returns `nil` to delegate edge cases (or invalid dates) to the fallback formatter.
+  private static func parseRFC3339Fast(_ s: String) -> Date? {
+    var result: Date?
+    let handled = s.utf8.withContiguousStorageIfAvailable { bytes -> Bool in
+      result = parseRFC3339Bytes(bytes)
+      return true
+    }
+    if handled == true { return result }
+    return Array(s.utf8).withUnsafeBufferPointer { parseRFC3339Bytes($0) }
+  }
+
+  @inline(__always)
+  private static func digit(_ b: UInt8) -> Int? {
+    let d = Int(b) - 48
+    return (d >= 0 && d <= 9) ? d : nil
+  }
+
+  @inline(__always)
+  private static func twoDigits(_ bytes: UnsafeBufferPointer<UInt8>, at i: Int) -> Int? {
+    guard let a = digit(bytes[i]), let b = digit(bytes[i + 1]) else { return nil }
+    return a * 10 + b
+  }
+
+  private static func isLeapYear(_ year: Int) -> Bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+  }
+
+  private static func daysInMonth(year: Int, month: Int) -> Int {
+    switch month {
+    case 1, 3, 5, 7, 8, 10, 12: return 31
+    case 4, 6, 9, 11: return 30
+    case 2: return isLeapYear(year) ? 29 : 28
+    default: return 0
+    }
+  }
+
+  /// Howard Hinnant's civil-to-days algorithm (days since 1970-01-01).
+  @inline(__always)
+  private static func daysFromCivil(year: Int, month: Int, day: Int) -> Int64 {
+    let y = Int64(month <= 2 ? year - 1 : year)
+    let era = (y >= 0 ? y : y - 399) / 400
+    let yoe = y - era * 400
+    let m = Int64(month)
+    let doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + Int64(day) - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146_097 + doe - 719_468
+  }
+
+  /// Howard Hinnant's days-to-civil algorithm (days since 1970-01-01).
+  @inline(__always)
+  private static func civilFromDays(_ z0: Int64) -> (year: Int, month: Int, day: Int) {
+    let z = z0 + 719_468
+    let era = (z >= 0 ? z : z - 146_096) / 146_097
+    let doe = z - era * 146_097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = mp + (mp < 10 ? 3 : -9)
+    let year = y + (m <= 2 ? 1 : 0)
+    return (Int(year), Int(m), Int(d))
+  }
+
+  private static func parseRFC3339Bytes(_ bytes: UnsafeBufferPointer<UInt8>) -> Date? {
+    let n = bytes.count
+    // Minimum length: "YYYY-MM-DDTHH:MM:SSZ" (20 bytes)
+    guard n >= 20 else { return nil }
+    // Validate separators: '-', '-', ('T'|'t'|' '), ':', ':'
+    guard bytes[4] == 45, bytes[7] == 45,
+          bytes[10] == 84 || bytes[10] == 116 || bytes[10] == 32,
+          bytes[13] == 58, bytes[16] == 58 else { return nil }
+
+    guard let y0 = twoDigits(bytes, at: 0),
+          let y1 = twoDigits(bytes, at: 2),
+          let month = twoDigits(bytes, at: 5),
+          let day = twoDigits(bytes, at: 8),
+          let hour = twoDigits(bytes, at: 11),
+          let minute = twoDigits(bytes, at: 14),
+          let second = twoDigits(bytes, at: 17) else { return nil }
+
+    let year = y0 * 100 + y1
+    guard year >= 1, month >= 1, month <= 12,
+          day >= 1, day <= daysInMonth(year: year, month: month),
+          hour <= 23, minute <= 59, second <= 59 else { return nil }
+
+    var idx = 19
+    var fractionalSeconds = 0.0
+    if idx < n, bytes[idx] == 46 { // '.'
+      idx += 1
+      let fracStart = idx
+      var scale = 0.1
+      var frac = 0.0
+      var digitsRead = 0
+      while idx < n, let d = digit(bytes[idx]) {
+        if digitsRead < 9 {
+          frac += Double(d) * scale
+          scale *= 0.1
+          digitsRead += 1
+        }
+        idx += 1
+      }
+      guard idx > fracStart else { return nil }
+      fractionalSeconds = frac
+    }
+
+    guard idx < n else { return nil }
+    let tz = bytes[idx]
+    var offsetSeconds: Int64 = 0
+    if tz == 90 || tz == 122 { // 'Z' or 'z'
+      guard idx + 1 == n else { return nil }
+    } else if tz == 43 || tz == 45 { // '+' or '-'
+      guard idx + 6 == n, bytes[idx + 3] == 58,
+            let offH = twoDigits(bytes, at: idx + 1),
+            let offM = twoDigits(bytes, at: idx + 4),
+            offH <= 23, offM <= 59 else { return nil }
+      let mag = Int64(offH * 3600 + offM * 60)
+      offsetSeconds = tz == 43 ? mag : -mag
+    } else {
+      return nil
+    }
+
+    let days = daysFromCivil(year: year, month: month, day: day)
+    let wholeSeconds = days * 86_400 + Int64(hour * 3600 + minute * 60 + second) - offsetSeconds
+    return Date(timeIntervalSince1970: Double(wholeSeconds) + fractionalSeconds)
+  }
+
+  /// Formats UTC `YYYY-MM-DDTHH:MM:SS.mmmZ` without locks for years 1970...9999.
+  private static func formatUTCWithMillisecondsFast(_ d: Date) -> String? {
+    let ti = d.timeIntervalSince1970
+    // Keep exact parity with ISO8601DateFormatter for negative or extreme timestamps via fallback.
+    guard ti.isFinite, ti >= 0, ti < 253_402_300_799.0 else { return nil }
+    // Round to nearest millisecond to match ISO8601DateFormatter on IEEE 754 values like 0.999.
+    let totalMillis = Int64((ti * 1000.0).rounded())
+    let totalSeconds = totalMillis / 1000
+    let millis = Int(totalMillis % 1000)
+    let days = totalSeconds / 86_400
+    let rem = Int(totalSeconds % 86_400)
+    let hour = rem / 3600
+    let minute = (rem % 3600) / 60
+    let second = rem % 60
+    let (year, month, day) = civilFromDays(days)
+    guard year >= 1970, year <= 9999 else { return nil }
+
+    var buf = [UInt8](repeating: 0, count: 24)
+    buf[0] = UInt8(48 + (year / 1000) % 10)
+    buf[1] = UInt8(48 + (year / 100) % 10)
+    buf[2] = UInt8(48 + (year / 10) % 10)
+    buf[3] = UInt8(48 + year % 10)
+    buf[4] = 45 // '-'
+    buf[5] = UInt8(48 + month / 10)
+    buf[6] = UInt8(48 + month % 10)
+    buf[7] = 45 // '-'
+    buf[8] = UInt8(48 + day / 10)
+    buf[9] = UInt8(48 + day % 10)
+    buf[10] = 84 // 'T'
+    buf[11] = UInt8(48 + hour / 10)
+    buf[12] = UInt8(48 + hour % 10)
+    buf[13] = 58 // ':'
+    buf[14] = UInt8(48 + minute / 10)
+    buf[15] = UInt8(48 + minute % 10)
+    buf[16] = 58 // ':'
+    buf[17] = UInt8(48 + second / 10)
+    buf[18] = UInt8(48 + second % 10)
+    buf[19] = 46 // '.'
+    buf[20] = UInt8(48 + (millis / 100) % 10)
+    buf[21] = UInt8(48 + (millis / 10) % 10)
+    buf[22] = UInt8(48 + millis % 10)
+    buf[23] = 90 // 'Z'
+    return String(decoding: buf, as: UTF8.self)
   }
 
   public static var decoder: JSONDecoder {

@@ -2,6 +2,54 @@ import Foundation
 import os
 import SWCWire
 
+/// Shared file-protection, iCloud backup-exclusion, and locked-read helpers for
+/// on-device startup caches under the `Fleet` directory.
+enum CacheFilePolicy {
+  /// Marks a directory (and optionally a file) as excluded from iCloud/iTunes backup.
+  /// Setting this on the parent cache directory ensures atomic file replacements
+  /// inside it inherit backup exclusion even across rewrites.
+  static func ensureExcludedFromBackup(_ url: URL) {
+    var target = url
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? target.setResourceValues(values)
+  }
+
+  /// Writes `data` atomically with first-unlock protection on iOS and keeps both
+  /// `cacheRoot` and `url` excluded from backup.
+  static func writeProtected(_ data: Data, to url: URL, cacheRoot: URL) throws {
+    let parent = url.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    ensureExcludedFromBackup(cacheRoot)
+    if parent != cacheRoot { ensureExcludedFromBackup(parent) }
+    #if os(iOS)
+    try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    #else
+    try data.write(to: url, options: [.atomic])
+    #endif
+    ensureExcludedFromBackup(url)
+  }
+
+  /// Reads a cache file, treating pre-first-unlock permission errors and missing
+  /// files as clean cache misses rather than corruption.
+  static func readIfAvailable(_ url: URL) -> Data? {
+    do {
+      return try Data(contentsOf: url)
+    } catch let error as NSError {
+      // Missing file or device locked before first unlock: never treat as corrupt.
+      if error.domain == NSCocoaErrorDomain,
+         error.code == NSFileReadNoSuchFileError || error.code == NSFileReadNoPermissionError {
+        return nil
+      }
+      if error.domain == NSPOSIXErrorDomain,
+         error.code == Int(ENOENT) || error.code == Int(EPERM) || error.code == Int(EACCES) {
+        return nil
+      }
+      return nil
+    }
+  }
+}
+
 /// What the phone keeps about its machines between launches, beside the
 /// machine registry: the machines the user removed (so fleet linking never
 /// adds them back), when each machine was last connected, and its last
@@ -38,6 +86,10 @@ public actor FleetCache {
 
   public let directory: URL
   private var state: State?
+  /// In-memory cache of decoded shell snapshots to avoid decoding the same
+  /// `shells/<env>.json` file twice during cold start.
+  private var decodedSnapshots: [String: ShellSnapshot] = [:]
+  private var loadedSnapshotIds: Set<String> = []
 
   public init(directory: URL) {
     self.directory = directory
@@ -46,13 +98,17 @@ public actor FleetCache {
   private var stateURL: URL { directory.appendingPathComponent("fleet.json") }
 
   private func shellURL(_ environmentId: String) -> URL {
+    Self.shellURL(for: environmentId, in: directory)
+  }
+
+  static func shellURL(for environmentId: String, in directory: URL) -> URL {
     let safe = environmentId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? environmentId
     return directory.appendingPathComponent("shells", isDirectory: true).appendingPathComponent("\(safe).json")
   }
 
   private func load() -> State {
     if let state { return state }
-    let loaded = (try? Data(contentsOf: stateURL)).flatMap { try? WireCoding.decoder.decode(State.self, from: $0) } ?? State()
+    let loaded = CacheFilePolicy.readIfAvailable(stateURL).flatMap { try? WireCoding.decoder.decode(State.self, from: $0) } ?? State()
     state = loaded
     return loaded
   }
@@ -76,6 +132,8 @@ public actor FleetCache {
   public func dismiss(_ environmentId: String) {
     change { $0.dismissed.insert(environmentId) }
     try? FileManager.default.removeItem(at: shellURL(environmentId))
+    decodedSnapshots[environmentId] = nil
+    loadedSnapshotIds.remove(environmentId)
     change {
       $0.lastSeen[environmentId] = nil
       $0.labels[environmentId] = nil
@@ -92,10 +150,64 @@ public actor FleetCache {
 
   // MARK: Last seen and thread lists
 
+  /// Reads only metadata from `fleet.json` without touching `shells/<env>.json`.
+  public func nicknames(for environmentId: String) -> [String: MachineNicknameEntry]? {
+    load().nicknames?[environmentId]
+  }
+
   public func cached(_ environmentId: String) -> Cached {
-    let snapshot = (try? Data(contentsOf: shellURL(environmentId))).flatMap { try? WireCoding.decoder.decode(ShellSnapshot.self, from: $0) }
+    let snapshot: ShellSnapshot?
+    if loadedSnapshotIds.contains(environmentId) {
+      snapshot = decodedSnapshots[environmentId]
+    } else {
+      snapshot = CacheFilePolicy.readIfAvailable(shellURL(environmentId)).flatMap {
+        try? WireCoding.decoder.decode(ShellSnapshot.self, from: $0)
+      }
+      loadedSnapshotIds.insert(environmentId)
+      decodedSnapshots[environmentId] = snapshot
+    }
     let state = load()
     return Cached(snapshot: snapshot, lastSeenAt: state.lastSeen[environmentId], aideEnabled: state.aide?[environmentId], nicknames: state.nicknames?[environmentId])
+  }
+
+  /// Preloads multiple machines' cached shells concurrently off the main actor.
+  public func preload(environmentIds: [String]) async -> [String: Cached] {
+    let state = load()
+    let missing = environmentIds.filter { !loadedSnapshotIds.contains($0) }
+    let dir = directory
+    if !missing.isEmpty {
+      let decoded = await withTaskGroup(of: (String, ShellSnapshot?).self) { group in
+        for env in missing {
+          group.addTask {
+            let url = Self.shellURL(for: env, in: dir)
+            let snap = CacheFilePolicy.readIfAvailable(url).flatMap {
+              try? WireCoding.decoder.decode(ShellSnapshot.self, from: $0)
+            }
+            return (env, snap)
+          }
+        }
+        var results: [String: ShellSnapshot?] = [:]
+        for await (env, snap) in group {
+          results[env] = snap
+        }
+        return results
+      }
+      for (env, snap) in decoded {
+        loadedSnapshotIds.insert(env)
+        decodedSnapshots[env] = snap
+      }
+    }
+    var out: [String: Cached] = [:]
+    out.reserveCapacity(environmentIds.count)
+    for env in environmentIds {
+      out[env] = Cached(
+        snapshot: decodedSnapshots[env],
+        lastSeenAt: state.lastSeen[env],
+        aideEnabled: state.aide?[env],
+        nicknames: state.nicknames?[env]
+      )
+    }
+    return out
   }
 
   public func lastSeen() -> [String: Date] { load().lastSeen }
@@ -105,10 +217,36 @@ public actor FleetCache {
   }
 
   public func saveSnapshot(_ snapshot: ShellSnapshot, for environmentId: String) {
+    decodedSnapshots[environmentId] = snapshot
+    loadedSnapshotIds.insert(environmentId)
     do {
       try write(WireCoding.encoder.encode(snapshot), to: shellURL(environmentId))
     } catch {
       Self.log.error("Could not cache the thread list of \(environmentId, privacy: .public): \(String(describing: error), privacy: .public)")
+    }
+  }
+
+  /// Removes cached shell data for one machine without modifying user state (`dismissed`, `home`).
+  public func removeCachedSnapshot(for environmentId: String) {
+    decodedSnapshots[environmentId] = nil
+    loadedSnapshotIds.remove(environmentId)
+    try? FileManager.default.removeItem(at: shellURL(environmentId))
+  }
+
+  /// Clears cached shell snapshots across machines (e.g. on sign-out or account removal)
+  /// while preserving user state (`dismissed` and `home`) in `fleet.json`.
+  public func clearCachedSnapshots(for environmentIds: Set<String>? = nil) {
+    if let environmentIds {
+      for env in environmentIds {
+        removeCachedSnapshot(for: env)
+      }
+    } else {
+      decodedSnapshots.removeAll()
+      loadedSnapshotIds.removeAll()
+      let shellsDir = directory.appendingPathComponent("shells", isDirectory: true)
+      if let files = try? FileManager.default.contentsOfDirectory(at: shellsDir, includingPropertiesForKeys: nil) {
+        for file in files { try? FileManager.default.removeItem(at: file) }
+      }
     }
   }
 
@@ -142,11 +280,6 @@ public actor FleetCache {
   }
 
   private func write(_ data: Data, to url: URL) throws {
-    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    #if os(iOS)
-    try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-    #else
-    try data.write(to: url, options: [.atomic])
-    #endif
+    try CacheFilePolicy.writeProtected(data, to: url, cacheRoot: directory)
   }
 }

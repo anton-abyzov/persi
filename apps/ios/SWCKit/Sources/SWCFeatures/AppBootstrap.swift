@@ -50,7 +50,12 @@ public enum AppBootstrap {
       VoiceSettings.shared.engine = .gptLive
       VoiceSettings.shared.liveConsent = nil
     }
-    if options.route == nil { router.pendingRestore = store?.load() }
+    if options.route == nil {
+      router.pendingRestore = store?.load()
+      // When synchronous Frame-0 pre-hydration already populated machines and
+      // cached fleet/thread state, restore the last screen before the first frame.
+      if !model.machines.isEmpty { router.applyRestore(in: model) }
+    }
     return model
   }
 

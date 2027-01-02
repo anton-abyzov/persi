@@ -583,7 +583,12 @@ public final class ChatSession: Identifiable {
   /// A thread's project, as the engine knows it: set even for a subagent's
   /// child or an archived thread, which are in no project list.
   public var projectTitle: String?
-  public var rows: [TranscriptRow] = []
+  public var rows: [TranscriptRow] = [] {
+    didSet { rowsRevision &+= 1 }
+  }
+  /// Monotonically incremented whenever `rows` changes, allowing views to
+  /// memoize derived transcript projections in O(1) without diffing arrays.
+  public private(set) var rowsRevision: Int = 0
   /// True from the moment the first cached or live data arrives.
   public var isLoaded = false
   var history = HistoryPosition()

@@ -32,6 +32,61 @@ private final class ChatPresence {
   var onScreen = false
 }
 
+/// Memoizes derived transcript lists (`TranscriptFolding.conversation` and
+/// pending access requests) across SwiftUI re-renders whose inputs did not change.
+private final class TranscriptDerivedCache {
+  private struct RowsKey: Equatable {
+    let revision: Int
+    let detail: TimelineDetail
+    let isRunning: Bool
+    let expandedFolds: Set<String>
+    let target: ChatTarget
+  }
+
+  private var rowsKey: RowsKey?
+  private var cachedVisibleRows: [TranscriptRow] = []
+  private var accessRevision: Int?
+  private var cachedPendingAccesses: [AccessRequestRow] = []
+
+  func visibleRows(
+    for session: ChatSession,
+    detail: TimelineDetail,
+    expandedFolds: Set<String>,
+    target: ChatTarget
+  ) -> [TranscriptRow] {
+    let key = RowsKey(
+      revision: session.rowsRevision,
+      detail: detail,
+      isRunning: session.showsRunning,
+      expandedFolds: expandedFolds,
+      target: target
+    )
+    if rowsKey == key { return cachedVisibleRows }
+    let computed = TranscriptFolding.conversation(
+      session.rows,
+      detail: detail,
+      isRunning: key.isRunning,
+      expandedFolds: expandedFolds,
+      target: target
+    )
+    rowsKey = key
+    cachedVisibleRows = computed
+    return computed
+  }
+
+  func pendingAccesses(for session: ChatSession) -> [AccessRequestRow] {
+    let revision = session.rowsRevision
+    if accessRevision == revision { return cachedPendingAccesses }
+    let computed = session.rows.compactMap { row -> AccessRequestRow? in
+      if case let .access(request) = row.kind, request.awaitsAnswerHere { return request }
+      return nil
+    }
+    accessRevision = revision
+    cachedPendingAccesses = computed
+    return computed
+  }
+}
+
 private struct ChatScreen: View {
   let target: ChatTarget
   let session: ChatSession
@@ -85,15 +140,10 @@ private struct ChatScreen: View {
   /// Back at the newest line the bottom anchor takes over again, so a fold
   /// or rotation keeps the latest reply above the composer.
   @State private var holdsReadingPosition = false
-  /// The composer's mic; words land in the draft unsent.
-  @State private var dictation = SpeechDictation()
-  @State private var composerSelection: TextSelection?
-  @AppStorage(AppDefaults.dictationLanguage) private var dictationLanguage = ""
-  @State private var choosingAttachment = false
-  @State private var showingMemo = false
-  @State private var askingConsent = false
   /// Turn folds the person opened, by fold row id.
   @State private var expandedFolds: Set<String> = []
+  /// Memoized transcript folding and pending access list across unrelated re-renders.
+  @State private var derivedCache = TranscriptDerivedCache()
 
   /// A thread's thinking rows carry its provider's mark; a coordinator chat has no single provider.
   private var thinkingBrand: String? {
@@ -110,9 +160,7 @@ private struct ChatScreen: View {
   /// Access requests waiting for an answer in this chat, oldest first.
   /// Inherited ones are answered in the thread that asked.
   private var pendingAccesses: [AccessRequestRow] {
-    session.rows.compactMap { row in
-      if case let .access(request) = row.kind, request.awaitsAnswerHere { request } else { nil }
-    }
+    derivedCache.pendingAccesses(for: session)
   }
 
   /// The newest access request still waiting; it is answered above the
@@ -197,7 +245,6 @@ private struct ChatScreen: View {
         // Navigation must not restore a keyboard over a hidden safe-area bar.
         // The draft belongs to the router and survives losing focus.
         composerFocused = false
-        dictation.stop()
         model.closeSession(session)
         // A sent model only bridges the queue while this chat watches it;
         // reopened, the thread's own selection is the truth.
@@ -262,7 +309,7 @@ private struct ChatScreen: View {
   /// Filter before the history window counts rows. Both project and personal
   /// coordinators use the same Results only rules.
   private var visibleRows: [TranscriptRow] {
-    TranscriptFolding.conversation(session.rows, detail: model.timelineDetail(for: target), isRunning: session.showsRunning, expandedFolds: expandedFolds, target: target)
+    derivedCache.visibleRows(for: session, detail: model.timelineDetail(for: target), expandedFolds: expandedFolds, target: target)
   }
 
   private var transcript: some View {
@@ -315,6 +362,7 @@ private struct ChatScreen: View {
             onOpenLink: { openThreadLink($0, in: row) },
             environmentId: target.environmentId,
             machineLabel: session.machineLabel.isEmpty ? nil : session.machineLabel,
+            interactionsDisabled: session.isStale || !session.machineOnline,
             onToggleFold: { id in
               if expandedFolds.contains(id) { expandedFolds.remove(id) } else { expandedFolds.insert(id) }
             }
@@ -1102,58 +1150,24 @@ private struct ChatScreen: View {
       if let error = session.lastError {
         ChatErrorBanner(message: error, changeModel: changeModelAction, dismiss: { session.lastError = nil })
       }
-      if let error = dictation.error {
-        Banner(error, kind: .fail, onDismiss: { dictation.clearError() })
-      }
-      if let request = pendingAccess {
+      if !session.isStale, session.machineOnline, let request = pendingAccess {
         request.card(agent: agentName, style: .composer, isBusy: busyRequests.contains(request.itemId), maxHeight: accessCardMaxHeight, waitingCount: pendingAccesses.count, machine: session.machineLabel.isEmpty ? nil : session.machineLabel) { answer in
           answerAccess(request, answer)
         }
         .id(request.itemId)
         .transition(.move(edge: .bottom).combined(with: .opacity))
       }
-      if !pendingImages.isEmpty || photosPending {
-        ComposerAttachmentStrip(images: pendingImages, isLoading: photosPending) { image in
-          router.attachmentDrafts[target]?.removeAll { $0.id == image.id }
-        }
-      }
-      ComposerBar(
-        text: draft,
-        selection: $composerSelection,
-        isRunning: session.showsRunning,
-        placeholder: session.showsRunning ? nil : placeholder,
-        blockedReason: savingModel ? "Saving model…" : session.machineOnline ? (session.sendBlockedReason ?? (photosPending ? "Preparing attachments…" : nil)) : session.machineSettling ? "Connecting…" : approvalMachine?.approvalComposerLine ?? "Machine unavailable. Your draft is kept.",
-        hasAttachments: !pendingImages.isEmpty,
-        // Set only from a thread's runs, so chats without runs offer none.
-        suggestion: session.isStale ? nil : session.promptSuggestion,
-        focus: $composerFocused,
-        hardwareKeyboard: HardwareKeyboard.shared.isConnected,
+      ChatComposerControl(
+        target: target,
+        session: session,
+        savingModel: savingModel,
+        placeholder: placeholder,
+        approvalComposerLine: approvalMachine?.approvalComposerLine,
+        composerFocused: $composerFocused,
         onSend: { send() },
-        onStop: session.isStale ? nil : { stop() },
-        onMic: { dictation.toggle(language: dictationLanguage, draft: draft, cursor: DictationText.cursor(composerSelection, in: draft.wrappedValue)) },
-        isDictating: dictation.isActive,
-        onAcceptSuggestion: { draft.wrappedValue = $0 }
-      ).talkControl(isTalking: VoiceTalk.shared.isRunning, action: model.aideEnabled ? { dictation.stop(); VoiceTalk.shared.tap(model: model, asking: $askingConsent) } : nil)
-      .attachmentControl {
-        WeaveIconButton("plus", label: "Attach", style: .sunken, size: WeaveSize.innerControl) {
-          choosingAttachment = true
-        }
-        .attachmentPickers(isChoosing: $choosingAttachment, remaining: MediaLimits.remaining(after: pendingImages.count), memo: memoAction, onFull: { session.lastError = MediaLimits.tooMany }, onLoading: { loading in
-          if loading { router.beginPhotoBatch(for: target) }
-          else { router.finishPhotoBatch(for: target) }
-        }) { addMedia($0, failed: $1, leftOut: $2) }
-        #if os(iOS)
-        .sheet(isPresented: $showingMemo) {
-          if let engine = model.engine as? LiveEngine {
-            RecordedMemo(engine: engine, target: target) { words in
-              draft.wrappedValue += (draft.wrappedValue.isEmpty ? "" : "\n") + words
-            }
-            .presentationSizing(.form)
-          }
-        }
-        #endif
-      }
-      .modifier(TalkConsent(model: model, asking: $askingConsent))
+        onStop: { stop() },
+        onAddMedia: { addMedia($0, failed: $1, leftOut: $2) }
+      )
     }
     .frame(maxWidth: WeaveSize.readableColumn)
     .frame(maxWidth: .infinity)
@@ -1164,7 +1178,7 @@ private struct ChatScreen: View {
     .animation(reduceMotion ? nil : .snappy, value: session.plan)
     .animation(reduceMotion ? nil : .snappy, value: increment)
     .animation(reduceMotion ? nil : .snappy, value: session.lastError)
-    .animation(reduceMotion ? nil : .snappy, value: pendingAccess?.itemId)
+    .animation(reduceMotion ? nil : .snappy, value: (session.isStale || !session.machineOnline) ? nil : pendingAccess?.itemId)
     .animation(reduceMotion ? nil : .snappy, value: composerFocused)
   }
 
@@ -1239,19 +1253,9 @@ private struct ChatScreen: View {
       }
       return ConnectionNotice(message: message, kind: .warn, action: { model.engine.reconnect(machineId: machineId) })
     }
-    if session.isStale {
-      return ConnectionNotice(message: "Showing saved messages. Live updates resume when \(label) reconnects.", kind: .info, action: nil)
-    }
+    // When the machine is already online, cached messages reconcile with the
+    // live snapshot in milliseconds; avoid flashing a "reconnects" banner.
     return router.aideStandInLine(for: target, in: model).map { ConnectionNotice(message: $0, kind: .info, action: nil) }
-  }
-
-  private var memoAction: (() -> Void)? {
-    #if os(iOS)
-    guard model.engine is LiveEngine else { return nil }
-    return { dictation.stop(); showingMemo = true }
-    #else
-    return nil
-    #endif
   }
 
   private var draft: Binding<String> {
@@ -1486,7 +1490,6 @@ private struct ChatScreen: View {
 
   private func send() {
     guard !savingModel, !photosPending else { return }
-    dictation.stop()
     let original = router.drafts[target] ?? ""
     let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
     let images = pendingImages

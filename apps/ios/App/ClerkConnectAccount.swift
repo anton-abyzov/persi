@@ -1,11 +1,13 @@
 import ClerkKit
 import Foundation
+import os
 import SWCSync
 import SWCTransport
 
 /// The Persi account, kept by the Clerk SDK. Clerk stores its session
 /// in the Keychain; this class never saves a token itself.
 final class ClerkConnectAccount: ConnectAccount {
+  private static let signposter = OSSignposter(subsystem: "com.specwithcode.ios", category: "startup")
   let config: ConnectConfig
 
   init(config: ConnectConfig) {
@@ -21,8 +23,15 @@ final class ClerkConnectAccount: ConnectAccount {
 
   func load() async {
     // Clerk restores a saved session in the background after `configure`.
-    for _ in 0..<100 where !Clerk.shared.isLoaded {
-      try? await Task.sleep(for: .milliseconds(100))
+    // Return as soon as a cached session is available or Clerk finishes loading,
+    // polling at tighter intervals initially to minimize cold-start delay.
+    let state = Self.signposter.beginInterval("ClerkRestore")
+    defer { Self.signposter.endInterval("ClerkRestore", state) }
+    var elapsedMs = 0
+    while !isRestored && elapsedMs < 10_000 {
+      let stepMs = elapsedMs < 300 ? 15 : (elapsedMs < 1_300 ? 50 : 100)
+      try? await Task.sleep(for: .milliseconds(stepMs))
+      elapsedMs += stepMs
     }
   }
 

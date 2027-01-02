@@ -16,6 +16,9 @@ struct TranscriptRowView: View {
   var environmentId: String = ""
   /// The chat's machine, which its approval and access cards name.
   var machineLabel: String? = nil
+  /// Disables interactive approval/access actions while showing cached or
+  /// offline rows so stale prompts cannot be tapped before live reconciliation.
+  var interactionsDisabled: Bool = false
   /// Opens or closes a turn's folded steps; the row's id names the fold.
   var onToggleFold: ((String) -> Void)? = nil
 
@@ -64,6 +67,7 @@ struct TranscriptRowView: View {
       ProposedPlanCard(markdown: markdown, onOpenLink: onOpenLink)
 
     case let .approval(requestId, prompt, resolved, kind, options):
+      let disableCard = !resolved && interactionsDisabled
       ApprovalCard(
         kind: kind.flatMap(ApprovalCard.Kind.init(rawValue:)),
         prompt: prompt,
@@ -74,16 +78,21 @@ struct TranscriptRowView: View {
       ) { decision in
         onDecision(requestId, decision.engineDecision)
       }
+      .disabled(disableCard)
+      .opacity(disableCard ? 0.65 : 1)
 
     case let .question(_, prompt, resolved):
       QuestionCard(prompt: prompt, resolved: resolved)
 
     case let .access(request):
+      let disableCard = request.awaitsAnswerHere && interactionsDisabled
       // A pending request is answered in the card above the composer; the
       // conversation keeps one line for it.
       request.card(agent: nil, style: .transcript, isBusy: busyRequests.contains(request.itemId), machine: machineLabel) { answer in
         onAccess?(request, answer)
       }
+      .disabled(disableCard)
+      .opacity(disableCard ? 0.65 : 1)
 
     case let .subagent(title, child, _):
       SubagentRow(title: title, child: child, onOpen: onOpenThread)
