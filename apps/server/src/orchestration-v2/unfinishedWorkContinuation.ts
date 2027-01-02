@@ -73,6 +73,7 @@ import {
   PUBLICATION_HOLD_PATTERN,
   replyAcknowledgesStopOrPause,
   replyAsksUserOrNeedsApproval,
+  replyHoldsOrDefersRemainingTask,
   replyStatesExternalWaitOrOwnership,
   REQUESTED_STOP_ACKNOWLEDGMENT,
   resolveSiblingIncrementOwnership,
@@ -1160,6 +1161,9 @@ export function decideUnfinishedWorkContinuation(input: {
       });
   if (remainingTasks.length > 0 && input.increment !== undefined) {
     const remainingTaskIds = remainingTasks.map((task) => task.id);
+    if (replyHoldsOrDefersRemainingTask(cleanedReply, remainingTaskIds)) {
+      return null;
+    }
     const preservesPublicationHold =
       userSetPublicationHold ||
       admission.preservesPublicationHold ||

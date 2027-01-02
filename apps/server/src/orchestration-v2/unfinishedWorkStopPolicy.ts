@@ -15,6 +15,7 @@ export {
   PUBLICATION_HOLD_PATTERN,
   replyAcknowledgesStopOrPause,
   replyAsksUserOrNeedsApproval,
+  replyHoldsOrDefersRemainingTask,
   replyStatesExternalWaitOrOwnership,
   REQUESTED_STOP_ACKNOWLEDGMENT,
   resolveSiblingIncrementOwnership,
@@ -178,7 +179,7 @@ function collectPublicationHoldActions(clause: string, target: Set<PublicationHo
 }
 
 function collapseHorizontalWhitespace(text: string): string {
-  return text.replaceAll(/[^\S\n]+/gu, " ").replaceAll(/[ \t]*\n[ \t]*/gu, "\n");
+  return text.replaceAll(/[^\S\n]+/gu, " ").replaceAll(/[ \t]?\n[ \t]?/gu, "\n");
 }
 
 const PUBLICATION_HOLD_FAST_HINT =
@@ -293,6 +294,7 @@ const PER_TASK_REVIEW_GATE = new RegExp(
     "get\\s+my\\s+(?:ok|okay|approval|review|sign[- ]?off)|check(?:\\s+(?:in|back))?(?:\\s+with\\s+me)?|return\\s+to\\s+me)\\b[^.!?\\n]{0,50}",
     "\\bbefore\\s+(?:the\\s+next(?:\\s+(?:one|task|step|phase))?|moving\\s+on|continuing|proceeding|starting\\s+(?:the\\s+next|t-\\d+|task\\s+\\d+)|",
     "t-\\d+|task\\s+\\d+|you\\s+(?:continue|proceed|start|move\\s+on|do\\s+the\\s+next))\\b|",
+    "\\b(?:get|need|want|ask\\s+for|wait\\s+for|obtain|require)\\s+my\\s+(?:ok|okay|approval|review|sign[- ]?off|confirmation|go[- ]?ahead|green\\s+light)\\b[^.!?\\n]{0,40}\\b(?:after|before)\\s+(?:(?:each|every|any|the\\s+(?:first|next|current))\\s+(?:task|step|phase|one)\\b|t-\\d+\\b|tasks?\\s+\\d+\\b|steps?\\s+\\d+\\b|phases?\\s+\\d+\\b|(?:moving\\s+on|continuing|proceeding|starting)\\b)|",
     "\\b(?:let\\s+me|i(?:'d|\\s+would)?\\s+(?:want|need|like)\\s+to|i(?:'ll|\\s+will))\\s+",
     "(?:review|approve|test|check|inspect|verify|see|sign\\s+off\\s+on)\\s+(?:each|every)\\s+(?:task|step|phase|one|increment\\s+task)\\b|",
     "\\b(?:get|have)\\s+[^.!?\\n]{1,40}\\b(?:reviewed|approved|checked|verified|signed\\s+off)\\s+by\\s+me\\b(?:\\s+(?:first|before\\b))?|",

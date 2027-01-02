@@ -1378,3 +1378,76 @@ describe("decideUnfinishedWorkContinuation (review round 47)", () => {
     }
   });
 });
+
+describe("decideUnfinishedWorkContinuation (review round 48)", () => {
+  it("fails closed when the reply holds or pauses a remaining task for user approval or a risk reason", () => {
+    const heldReplies = [
+      "T-02 deletes production rows, so I held it for your OK.",
+      "I did not run T-02: it drops the customers table and I want your OK first.",
+      "T-02 is on hold for your approval.",
+      "I have not started T-02, pending your OK.",
+      "I'm holding T-02 until you approve the spend.",
+      "T-02 sends the email to all customers. Say go and I will send it.",
+      "T-02 deletes production rows, so I held it.",
+      "I did not run T-02: it drops the customers table.",
+    ];
+    for (const reply of heldReplies) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: threeTaskIncrement(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: reply,
+          defersToParent: false,
+        }),
+        reply,
+      ).toBeNull();
+    }
+
+    const normal = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMsg("msg-1", "Implement increment 2143", "2027-01-01T10:00:00.000Z")],
+      subagents: [],
+      increment: threeTaskIncrement(),
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Done with T-01. T-02 and T-03 are not started yet.",
+      defersToParent: false,
+    });
+    expect(normal?.kind).toBe("increment");
+    expect(normal?.prompt).not.toContain("this thread is unblocked");
+  });
+
+  it("respects get/need/want my sign-off or approval after/before a task, step, or phase", () => {
+    const gatedBriefs = [
+      "Implement increment 2143. Get my sign-off after T-01.",
+      "Implement increment 2143; get my sign-off after T-01.",
+      "Implement increment 2143. Need my approval after task 1.",
+      "Implement increment 2143. Want my OK before step 2.",
+    ];
+    for (const brief of gatedBriefs) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", brief, "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: threeTaskIncrement(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Done with T-01. Tests pass.",
+          defersToParent: false,
+        }),
+        brief,
+      ).toBeNull();
+    }
+  });
+});

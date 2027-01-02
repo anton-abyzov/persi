@@ -4,10 +4,9 @@ import { reportWaitReason } from "@specweave-studio/shared/reportDocument";
 export function normalizeApostrophes(text: string): string {
   return text
     .replaceAll(/[\u2018\u2019]/gu, "'")
-    .replaceAll(/[ \t]+\r?\n/gu, "\n")
-    .replaceAll(/\r?\n[ \t]+/gu, "\n")
-    .replaceAll(/\n{3,}/gu, "\n\n")
-    .replaceAll(/[ \t]{2,}/gu, " ");
+    .replaceAll(/[ \t]{2,}/gu, " ")
+    .replaceAll(/[ \t]?\r?\n[ \t]?/gu, "\n")
+    .replaceAll(/\n{3,}/gu, "\n\n");
 }
 
 export const NAMED_INCREMENT_REF =
@@ -123,7 +122,7 @@ export function stripNonProseForAdmission(text: string): string {
     .replaceAll(INLINE_CODE_SPAN, " ")
     .replaceAll(QUOTED_SPAN, " ")
     .replaceAll(/[^\S\n]+/gu, " ")
-    .replaceAll(/[ \t]*\n[ \t]*/gu, "\n")
+    .replaceAll(/[ \t]?\n[ \t]?/gu, "\n")
     .replaceAll(/\n{3,}/gu, "\n\n")
     .trim();
 }
@@ -136,16 +135,18 @@ const PAST_FIX_OR_UI_STATE_SENTENCE =
 
 const USER_DECISION_OR_APPROVAL_NEEDED = new RegExp(
   [
-    "\\b(?:needs?|requires?|waiting\\s+(?:on|for)|blocked\\s+(?:on|by))\\s+(?:your|the\\s+user(?:'s)?|a\\s+human|manual)\\b|",
+    "\\b(?:needs?|requires?|waits?\\s+(?:on|for)|waiting\\s+(?:on|for)|blocked\\s+(?:on|by))\\s+(?:your|the\\s+user(?:'s)?|a\\s+human|manual)\\b|",
     "\\b(?:needs?|requires?)\\s+(?:you|the\\s+user|the\\s+owner|a\\s+human)\\s+to\\b|",
     "\\b(?:left|leaving)\\b[^.!?\\n]{0,50}\\bfor\\s+(?:you|the\\s+user|the\\s+owner|a\\s+human)\\s+to\\s+(?:decide|choose|pick|approve|confirm|review|sign\\s+in|log\\s+in|unlock|handle|complete|finish|enter|provide)\\b|",
     "\\b(?:is|are|remains?)\\s+up\\s+to\\s+(?:you|the\\s+user|the\\s+owner)\\b|",
     "\\b(?:needs?|requires?)\\s+(?:a\\s+|an\\s+|your\\s+)?(?:(?:explicit|final|product|pricing|design|user|human)\\s+)?(?:decision|choice|call|ruling|confirmation|sign[- ]?off|approval|input|answer|direction)\\b|",
     "\\b(?:reply|respond|answer)\\s+with\\b|",
-    "\\b(?:awaiting|pending)\\s+your\\s+(?:approval|review|sign[- ]?off|confirmation|decision|input|answer|reply|go-?ahead|feedback)\\b|",
+    "\\b(?:awaiting|pending)\\s+your\\s+(?:ok|okay|approval|review|sign[- ]?off|confirmation|decision|input|answer|reply|go[- ]?ahead|green\\s+light|permission|consent|feedback)\\b|",
+    "\\b(?:for|want(?:s|ed|ing)?|until)\\s+your\\s+(?:ok|okay|approval|sign[- ]?off|confirmation|go[- ]?ahead|green\\s+light|permission|consent|decision)\\b|",
+    "\\b(?:(?:just\\s+)?say\\s+(?:go|the\\s+word)|(?:say\\s+(?:yes|ok(?:ay)?|so)|give\\s+(?:me\\s+)?(?:the\\s+|your\\s+)?(?:go[- ]?ahead|green\\s+light|ok|okay|approval|word))\\s*(?:,\\s*)?(?:and\\s+)?(?:i|we)(?:'ll|\\s+will))\\b|",
     "\\b(?:decision|confirmation|approval|input|answer|feedback|sign[- ]?off|permission|direction|guidance)\\s+from\\s+you\\b|",
     "\\b(?:tell\\s+me|let\\s+me\\s+know|confirm|clarify|advise|pick|choose|decide)\\s+(?:which|whether|if|what|how|your\\s+(?:preferred|choice|preference|option|price|pricing|budget|plan|approach|direction))\\b|",
-    "\\b(?:once|after|when)\\s+you\\s+(?:confirm|approve|decide|choose|pick|reply|respond|answer|provide|supply|add|enter|grant|unlock|sign\\s+in|log\\s+in|sign\\s+off|give\\s+(?:the\\s+|your\\s+)?(?:ok|okay|go-?ahead|approval)|let\\s+me\\s+know|tell\\s+me)\\b|",
+    "\\b(?:once|after|when|until|before)\\s+you\\s+(?:confirm|approve|decide|choose|pick|reply|respond|answer|provide|supply|add|enter|grant|unlock|sign\\s+in|log\\s+in|sign\\s+off|give\\s+(?:the\\s+|your\\s+)?(?:ok|okay|go[- ]?ahead|green\\s+light|approval)|let\\s+me\\s+know|tell\\s+me|say\\s+(?:go|yes|ok(?:ay)?|so))\\b|",
     "\\bonly\\s+(?:you|a\\s+human|the\\s+user|the\\s+owner)\\s+can\\b|",
     "\\byou\\s+(?:need|have|must|should|will\\s+need|still\\s+need)\\s+to\\s+(?:approve|confirm|sign[- ]?off|decide|choose|pick|clarify|advise|reply|respond|answer|tell\\s+me|let\\s+me\\s+know|sign\\s+in|log\\s+in|authenticate|authorize|unlock|verify\\s+(?:your|the\\s+(?:account|identity|login|code|2fa|mfa|email|phone))|enter|provide|supply|add\\s+(?:a\\s+|an\\s+|the\\s+|your\\s+)?(?:key|token|secret|credentials?|card|payment|billing|funds|credits?|permission|access|account|env|variable)|grant|enable\\s+(?:access|permissions?|billing|2fa|mfa|the\\s+(?:api|integration|account))|top\\s+up|pay|purchase|subscribe|upgrade\\s+(?:your\\s+)?(?:plan|account|billing|subscription)|accept|complete\\s+(?:your\\s+)?(?:setup|onboarding|verification|login|sign[- ]?in|payment|billing)|review\\s+(?:and\\s+(?:approve|confirm|sign[- ]?off)|this\\s+before\\s+(?:i|we)\\s+(?:continue|proceed|merge|ship|deploy)))\\b|",
     "\\byou\\s+(?:need|have|must|should|will\\s+need|still\\s+need)\\s+to\\b[^.!?\\n]{0,60}\\bbefore\\s+(?:i|we)\\s+(?:can\\s+)?(?:continue|proceed|finish|complete|run|test|verify|deploy|ship|merge)\\b|",
@@ -213,6 +214,72 @@ export function replyAsksUserOrNeedsApproval(cleaned: string): boolean {
       hasUnnegatedUserDecisionMatch(sentence, NAMED_PERSON_DECISION_OR_ACTION_NEEDED)
     );
   });
+}
+
+const TASK_ID_MENTION = /\b(?:t-(\d+)|task\s+(\d+))\b/giu;
+const HELD_TASK_ACTION =
+  /\b(?:held|holding|on\s+hold|paused|pausing|deferred|deferring|postponed|postponing|skipped|skipping)\b/iu;
+const HELD_TASK_EXPLICIT_SUBJECT =
+  /\b(?:(?:held|holding|paused|pausing|deferred|deferring|postponed|postponing|skipped|skipping)\s+(?:t-\d+|task\s+\d+|it|them|this|that|the\s+(?:remaining|next)\s+(?:tasks?|step|work))|(?:t-\d+|task\s+\d+|it|them|the\s+(?:remaining|next)\s+(?:tasks?|step|work))\s+(?:is|are|remains?|was|were)\s+(?:(?:currently|still|intentionally|deliberately)\s+)?(?:on\s+hold|held|paused|deferred|postponed|skipped))\b/iu;
+const NOT_RUN_OR_STARTED_WITH_REASON =
+  /\b(?:(?:did\s+not|didn't|have\s+not|haven't)\s+(?:run|start(?:ed)?|execute(?:d)?|touch(?:ed)?|apply|applied|perform(?:ed)?|send|sent|delete(?:d)?|drop(?:ped)?|deploy(?:ed)?|publish(?:ed)?|merge(?:d)?)|left\s+(?:t-\d+|task\s+\d+|it|them)\s+(?:unstarted|untouched|unexecuted|pending|on\s+hold))\b/iu;
+const HELD_OR_NOT_RUN_REASON_SIGNAL =
+  /(?:\b(?:because|since|due\s+to|pending|until|waiting|for\s+your|requires?|needs?|risk|risky|destructive|irreversible|deletes?|deleting|drops?|dropping|wipes?|destroys?|purges?|production|prod\b|customers?|clients?|billing|payments?|spend(?:ing)?|charges?|paid|emails?|outreach|public(?:ly)?|publish(?:ing)?|deploy(?:ing|ment)?|releas(?:e|ing)|auth(?:entication|orization)?|oauth|accounts?|domains?|cloud|credentials?|secrets?|tokens?|approval|permission|sign[- ]?off|confirm(?:ation)?|ok|okay)\b|(?:did\s+not|didn't|have\s+not|haven't)\s+(?:run|start(?:ed)?|execute(?:d)?|touch(?:ed)?|apply|applied|perform(?:ed)?)\s+(?:t-\d+|task\s+\d+|it|them)\s*[:—–-]\s*\S+\s+\S+)/iu;
+
+export function replyHoldsOrDefersRemainingTask(
+  cleaned: string,
+  remainingTaskIds: ReadonlyArray<string>,
+): boolean {
+  if (cleaned.length === 0 || remainingTaskIds.length === 0) return false;
+  const remainingNums = new Set<number>();
+  for (const id of remainingTaskIds) {
+    const match = /^(?:t|task)[-_ ]*(\d+)$/iu.exec(id.trim());
+    if (match?.[1] !== undefined) remainingNums.add(Number(match[1]));
+  }
+  if (remainingNums.size === 0) return false;
+  const sentences = cleaned
+    .split(/(?<=[.!?])\s+|\n+/u)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+  const genericRemainingTaskRef =
+    /\b(?:the\s+)?(?:remaining|next|other)\s+(?:tasks?|steps?|work)\b/iu;
+  let prevMentionsRemainingTask = false;
+  for (const sentence of sentences) {
+    if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) {
+      prevMentionsRemainingTask = false;
+      continue;
+    }
+    if (EXPLICIT_PREMATURE_STOP.test(sentence)) {
+      prevMentionsRemainingTask = false;
+      continue;
+    }
+    let mentionsRemainingTask = genericRemainingTaskRef.test(sentence);
+    if (!mentionsRemainingTask) {
+      TASK_ID_MENTION.lastIndex = 0;
+      for (const match of sentence.matchAll(TASK_ID_MENTION)) {
+        const rawNum = match[1] ?? match[2];
+        if (rawNum !== undefined && remainingNums.has(Number(rawNum))) {
+          mentionsRemainingTask = true;
+          break;
+        }
+      }
+    }
+    const refersToRemainingTask =
+      mentionsRemainingTask ||
+      (prevMentionsRemainingTask && /\b(?:it|them|this|that)\b/iu.test(sentence));
+    prevMentionsRemainingTask = mentionsRemainingTask;
+    if (!refersToRemainingTask) continue;
+    if (HELD_TASK_ACTION.test(sentence) && HELD_TASK_EXPLICIT_SUBJECT.test(sentence)) {
+      return true;
+    }
+    if (
+      NOT_RUN_OR_STARTED_WITH_REASON.test(sentence) &&
+      HELD_OR_NOT_RUN_REASON_SIGNAL.test(sentence)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const THIRD_PARTY_POSSESSIVE_SUBJECT =
@@ -523,8 +590,8 @@ export function unfinishedWorkContinuationPrompt(input: {
     const listed = (input.remainingTaskIds ?? []).slice(0, 8).join(", ");
     const taskPart = listed.length > 0 ? ` (${listed})` : "";
     return (
-      `Increment ${input.incrementId} still has unfinished tasks${taskPart} and this thread is unblocked. ` +
-      `Continue executing the remaining assigned work now instead of stopping early.${holdRule} ` +
+      `Increment ${input.incrementId} still has unfinished tasks${taskPart}. ` +
+      `Continue executing the remaining assigned unblocked work now instead of stopping early.${holdRule} ` +
       `Stop only when the assigned work is finished and verified, or when a genuine user-only decision or blocker requires stopping (report it under **Blockers:** or ask_user).`
     );
   }
