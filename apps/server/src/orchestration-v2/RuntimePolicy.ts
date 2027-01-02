@@ -95,7 +95,7 @@ export interface RuntimePolicyV2Shape {
   readonly resolve: (input: {
     readonly thread: OrchestrationV2AppThread;
     readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<ProviderAdapterV2RuntimePolicyType, RuntimePolicyV2Error>;
+  }) => Effect.Effect<ProviderAdapterV2RuntimePolicyType, RuntimePolicyResolveError>;
 }
 
 export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePolicyV2Shape>()(
@@ -468,7 +468,7 @@ export const layerFromProjectStore: Layer.Layer<
             project: folderProject,
             cwd,
             leftProject: left,
-            missingProjectFolder: missingProjectFolder !== undefined,
+            missingProjectFolder,
           });
         });
         return ProviderAdapterV2RuntimePolicy.make({

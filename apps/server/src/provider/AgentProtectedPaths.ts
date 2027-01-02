@@ -509,16 +509,16 @@ export function withClaudeAgentSecretDenySettings(
   };
 }
 
-/**
- * Inspects active Claude Code `settingSources` files on disk for any
- * `sandbox.excludedCommands` entry. Fails closed (returns `true`) if an
- * existing settings file cannot be read or parsed, so Persi keeps its outer
- * macOS Seatbelt active rather than trusting an unsandboxed command escape.
- */
+const CLAUDE_MANAGED_SETTINGS_PATHS: ReadonlyArray<string> = [
+  "/Library/Application Support/ClaudeCode/managed-settings.json",
+  "/etc/claude-code/managed-settings.json",
+];
+
 /**
  * Resolves the user-level Claude Code `settings.json` path(s) for a session,
- * honoring `CLAUDE_CONFIG_DIR` (resolved relative to `cwd` when not absolute)
- * as well as the fallback `$HOME/.claude/settings.json`.
+ * honoring `CLAUDE_CONFIG_DIR` (resolved relative to `cwd` when not absolute,
+ * including an empty value which the SDK resolves against `cwd`) as well as
+ * the fallback `$HOME/.claude/settings.json`.
  */
 export function resolveClaudeUserSettingsPaths(input: {
   readonly claudeConfigDir?: string | undefined;
@@ -526,15 +526,19 @@ export function resolveClaudeUserSettingsPaths(input: {
   readonly homeDir?: string | undefined;
 }): ReadonlyArray<string> {
   const paths: Array<string> = [];
-  const rawConfigDir = input.claudeConfigDir?.trim();
   const cwd = input.cwd?.trim();
-  if (rawConfigDir) {
-    const resolvedDir = NodePath.isAbsolute(rawConfigDir)
-      ? rawConfigDir
-      : cwd
-        ? NodePath.resolve(cwd, rawConfigDir)
-        : NodePath.resolve(rawConfigDir);
-    paths.push(NodePath.join(resolvedDir, "settings.json"));
+  if (input.claudeConfigDir !== undefined) {
+    const rawConfigDir = input.claudeConfigDir.trim();
+    const resolvedDir =
+      rawConfigDir.length > 0 && NodePath.isAbsolute(rawConfigDir)
+        ? rawConfigDir
+        : cwd
+          ? NodePath.resolve(cwd, rawConfigDir)
+          : NodePath.resolve(rawConfigDir);
+    const configSettings = NodePath.join(resolvedDir, "settings.json");
+    if (!paths.includes(configSettings)) {
+      paths.push(configSettings);
+    }
   }
   const home = input.homeDir?.trim();
   if (home) {
@@ -546,14 +550,34 @@ export function resolveClaudeUserSettingsPaths(input: {
   return paths;
 }
 
+/**
+ * Inspects active Claude Code `settingSources` files on disk for any
+ * `sandbox.excludedCommands` entry. Fails closed (returns `true`) if an
+ * existing settings file cannot be read or parsed, or if alternate settings
+ * selectors (`CLAUDE_CONFIG_DIR=""`, `CLAUDE_CODE_USE_COWORK_PLUGINS`,
+ * `CLAUDE_CODE_MANAGED_SETTINGS_PATH`) or managed settings files could supply
+ * `excludedCommands`, so Persi keeps its outer macOS Seatbelt active.
+ */
 export function claudeSettingSourcesHaveExcludedCommands(input: {
   readonly settingSources?: ReadonlyArray<string> | undefined;
   readonly cwd?: string | undefined;
   readonly homeDir?: string | undefined;
   readonly claudeConfigDir?: string | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
 }): boolean {
+  // Blank CLAUDE_CONFIG_DIR or cowork/managed settings overrides can redirect Claude
+  // to alternate settings files (e.g. cowork_settings.json); fail closed.
+  if (input.claudeConfigDir !== undefined && input.claudeConfigDir.trim() === "") {
+    return true;
+  }
+  if (
+    Boolean(input.env?.CLAUDE_CODE_USE_COWORK_PLUGINS?.trim()) ||
+    Boolean(input.env?.CLAUDE_CODE_MANAGED_SETTINGS_PATH?.trim())
+  ) {
+    return true;
+  }
   const sources = new Set(input.settingSources ?? ["user", "project", "local"]);
-  const candidateFiles: Array<string> = [];
+  const candidateFiles: Array<string> = [...CLAUDE_MANAGED_SETTINGS_PATHS];
   const cwd = input.cwd?.trim();
   if (sources.has("user")) {
     candidateFiles.push(
@@ -672,10 +696,14 @@ function resolvePathSync(target: string): string {
     }
     const parent = NodePath.dirname(current);
     if (parent === current) break;
-    missing.unshift(NodePath.basename(current));
+    missing.unshift(pathBaseName(current));
     current = parent;
   }
   return NodePath.join(current, ...missing);
+}
+
+function pathBaseName(value: string): string {
+  return NodePath.basename(value);
 }
 
 /**

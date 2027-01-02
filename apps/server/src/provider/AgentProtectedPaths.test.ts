@@ -435,6 +435,32 @@ describe("AgentProtectedPaths", () => {
           path.join(customConfigDir, "settings.json"),
         );
 
+        // Blank CLAUDE_CONFIG_DIR, cowork plugins, or managed settings override -> fail closed (true).
+        assert.isTrue(
+          claudeSettingSourcesHaveExcludedCommands({
+            settingSources: ["user"],
+            cwd: repoDir,
+            homeDir,
+            claudeConfigDir: "",
+          }),
+        );
+        assert.isTrue(
+          claudeSettingSourcesHaveExcludedCommands({
+            settingSources: ["user"],
+            cwd: repoDir,
+            homeDir,
+            env: { CLAUDE_CODE_USE_COWORK_PLUGINS: "1" },
+          }),
+        );
+        assert.isTrue(
+          claudeSettingSourcesHaveExcludedCommands({
+            settingSources: ["user"],
+            cwd: repoDir,
+            homeDir,
+            env: { CLAUDE_CODE_MANAGED_SETTINGS_PATH: path.join(root, "managed.json") },
+          }),
+        );
+
         // Malformed JSON in user settings -> fails closed (true).
         NodeFS.writeFileSync(path.join(homeDir, ".claude", "settings.json"), "{broken", "utf8");
         assert.isTrue(

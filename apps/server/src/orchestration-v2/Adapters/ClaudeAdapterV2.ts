@@ -699,6 +699,36 @@ function closeClaudeQuery(queryRuntime: ClaudeQuery) {
 // idle, deadlocking stream interruption (and with it, session scope close).
 // Query.return() runs cleanup() first, which closes the transport and
 // unblocks that read.
+/**
+ * Forces flag-level `sandbox.enabled: false` when Persi keeps its outer macOS
+ * Seatbelt active, preventing Claude Code from attempting a nested `sandbox-exec`
+ * (exit 71) even when `delivery.settings` was initially `undefined`.
+ */
+export function applyOuterSeatbeltClaudeDelivery<
+  T extends { readonly settings?: string | ClaudeSdkSettings | undefined },
+>(delivery: T, outerSeatbeltActive: boolean, platform: NodeJS.Platform): T {
+  if (
+    !outerSeatbeltActive ||
+    platform !== "darwin" ||
+    (delivery.settings !== undefined &&
+      (typeof delivery.settings !== "object" || delivery.settings === null))
+  ) {
+    return delivery;
+  }
+  const existingSettings =
+    typeof delivery.settings === "object" && delivery.settings !== null ? delivery.settings : {};
+  return {
+    ...delivery,
+    settings: {
+      ...existingSettings,
+      sandbox: {
+        ...existingSettings.sandbox,
+        enabled: false,
+      },
+    },
+  };
+}
+
 export function claudeQueryMessages(queryRuntime: ClaudeQuery): AsyncIterable<SDKMessage, void> {
   return { [Symbol.asyncIterator]: () => queryRuntime };
 }
@@ -970,6 +1000,7 @@ export const layerQueryRunner: Layer.Layer<
             cwd: input.options.cwd,
             homeDir: input.options.env?.HOME ?? process.env.HOME,
             claudeConfigDir: input.options.env?.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR,
+            env: input.options.env ?? process.env,
           });
         const protectedPaths =
           Option.isSome(serverConfigOpt) && !claudeOwnMacosSandbox
@@ -978,27 +1009,11 @@ export const layerQueryRunner: Layer.Layer<
         // When Persi keeps its outer macOS Seatbelt active, disable Claude's nested
         // sandbox-exec (even if enabled via user/project settings.json) so macOS does
         // not fail with nested sandbox exit 71.
-        const effectiveDelivery: typeof delivery =
-          protectedPaths !== undefined &&
-          HostProcessPlatform.defaultValue() === "darwin" &&
-          (typeof delivery.settings === "object" && delivery.settings !== null
-            ? true
-            : delivery.settings === undefined)
-            ? {
-                ...delivery,
-                settings: {
-                  ...(typeof delivery.settings === "object" && delivery.settings !== null
-                    ? delivery.settings
-                    : {}),
-                  sandbox: {
-                    ...(typeof delivery.settings === "object" && delivery.settings !== null
-                      ? delivery.settings.sandbox
-                      : undefined),
-                    enabled: false,
-                  },
-                },
-              }
-            : delivery;
+        const effectiveDelivery: typeof delivery = applyOuterSeatbeltClaudeDelivery(
+          delivery,
+          protectedPaths !== undefined,
+          HostProcessPlatform.defaultValue(),
+        );
         const runSupervision = Effect.runForkWith(yield* Effect.context<never>());
         const queryRuntime = yield* Effect.try({
           try: () =>

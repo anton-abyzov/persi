@@ -1290,74 +1290,223 @@ it.layer(NodeServices.layer)("logical coordinator runtime fence", (it) => {
 });
 
 it.effect(
-  "resolvePolicyProjectAdditionalDirectories omits workspaceRoot for standard worktrees and matches approved/leftProject grants",
+  "resolvePolicyProjectAdditionalDirectories matches makeEnvironmentRuntime on real folders, symlinks, missing roots, managed clones, and leftProject",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const root = yield* fs
+        .makeTempDirectoryScoped({ prefix: "policy-parity-" })
+        .pipe(Effect.flatMap((folder) => fs.realPath(folder)));
+      const baseDir = path.join(root, "app-data");
+      const main = path.join(root, "main");
+      const shared = path.join(root, "shared");
+      const sharedSub = path.join(shared, "sub");
+      const outside = path.join(root, "outside");
+      const missingDir = path.join(root, "does-not-exist");
+      const wtStandard = path.join(root, "wt-standard");
+      const wtApproved = path.join(root, "wt-approved");
+      const wtManaged = path.join(root, "wt-managed");
+      const wtLeft = path.join(root, "wt-left");
       const projectId = ProjectId.make("p-policy");
-
-      // Standard worktree with empty environment and no managed clone/manifest: no workspaceRoot widening.
-      const standard = yield* resolvePolicyProjectAdditionalDirectories({
-        fs: Option.some(fs),
-        path: Option.some(path),
-        baseDir: undefined,
-        project: {
-          projectId,
-          workspaceRoot: "/projects/main",
-          workspaceSettings: {
-            ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
-            environment: { additionalFolders: [], repositories: [] },
-          },
-        },
-        cwd: "/worktrees/feature-1",
-        leftProject: null,
-        missingProjectFolder: false,
+      const managed = managedRepositoryFolder(baseDir, projectId, {
+        key: "github.com/synthetic/app",
+        name: "synthetic/app",
+        path: "repositories/synthetic/app",
       });
-      assert.deepEqual(standard, []);
+      for (const dir of [
+        main,
+        shared,
+        outside,
+        wtStandard,
+        wtApproved,
+        wtManaged,
+        wtLeft,
+        managed,
+      ]) {
+        yield* fs.makeDirectory(dir, { recursive: true });
+      }
+      // Simulate an agent swapping a nested approved folder for a symlink to an outside directory.
+      yield* fs.symlink(outside, sharedSub);
+      yield* writeWorktreeSet(wtManaged, [
+        { repository: main, relativePath: "" },
+        { repository: managed, relativePath: "app" },
+      ]);
 
-      // Worktree on a project with approved additionalFolders includes workspaceRoot + additionalFolders.
-      const withApproved = yield* resolvePolicyProjectAdditionalDirectories({
-        fs: Option.some(fs),
-        path: Option.some(path),
-        baseDir: undefined,
-        project: {
-          projectId,
-          workspaceRoot: "/projects/main",
-          workspaceSettings: {
-            ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
-            environment: { additionalFolders: ["/shared/docs"], repositories: [] },
-          },
-        },
-        cwd: "/worktrees/feature-1",
-        leftProject: null,
-        missingProjectFolder: false,
-      });
-      assert.deepEqual(withApproved, ["/projects/main", "/shared/docs"]);
-
-      // leftProject worktree retaining an approved folder keeps old workspaceRoot + kept folder only.
-      const leftKept = yield* resolvePolicyProjectAdditionalDirectories({
-        fs: Option.some(fs),
-        path: Option.some(path),
-        baseDir: undefined,
-        project: {
-          projectId,
-          workspaceRoot: "/projects/old",
-          workspaceSettings: {
-            ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
-            environment: {
-              additionalFolders: ["/shared/kept", "/shared/newer"],
-              repositories: [],
+      const runTurnDirs = (input: {
+        readonly project: Project;
+        readonly cwd: string;
+        readonly leftProject?: {
+          readonly projectId: ProjectId;
+          readonly pinnedFolder: string | null;
+          readonly additionalFolders: ReadonlyArray<string>;
+          readonly repositoryIds: ReadonlyArray<string>;
+        };
+      }) =>
+        Effect.gen(function* () {
+          const seen: Array<ReadonlyArray<string> | undefined> = [];
+          const wrap = yield* makeEnvironmentRuntime.pipe(
+            Effect.provideService(ServerConfig.ServerConfig, { baseDir } as never),
+          );
+          const runtime = wrap(
+            {
+              driver: ProviderDriverKind.make("codex"),
+              startTurn: (turnInput: ProviderAdapterV2TurnInput) =>
+                Effect.sync(() => {
+                  seen.push(turnInput.projectAdditionalDirectories);
+                }),
+            } as unknown as ProviderAdapterV2SessionRuntime,
+            () => Effect.succeed(Option.some(input.project)),
+          );
+          const baseTurn = turn();
+          yield* runtime.startTurn({
+            ...baseTurn,
+            appThread: {
+              ...baseTurn.appThread,
+              projectId: input.project.id,
+              ...(input.leftProject ? { leftProject: input.leftProject } : {}),
             },
+            runtimePolicy: { ...baseTurn.runtimePolicy, cwd: input.cwd },
+          });
+          return [...new Set(seen[0] ?? [])].toSorted();
+        });
+
+      // 1. Standard single-repo worktree with empty environment: no workspaceRoot widening.
+      const emptyProject = {
+        id: projectId,
+        workspaceRoot: main,
+        deletedAt: null,
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          environment: { additionalFolders: [], repositories: [] },
+        },
+      } as unknown as Project;
+      const standardPolicy = yield* resolvePolicyProjectAdditionalDirectories({
+        fs: Option.some(fs),
+        path: Option.some(path),
+        baseDir,
+        project: {
+          projectId,
+          workspaceRoot: main,
+          workspaceSettings: emptyProject.workspaceSettings,
+        },
+        cwd: wtStandard,
+        leftProject: null,
+      });
+      const standardTurn = yield* runTurnDirs({ project: emptyProject, cwd: wtStandard });
+      assert.deepEqual(standardPolicy, []);
+      assert.deepEqual(standardPolicy, standardTurn);
+
+      // 2. Approved additionalFolders with valid, missing, and symlink-swapped entries:
+      //    both policy and turn drop missing and symlink-swapped entries so outside is never granted.
+      const approvedProject = {
+        id: projectId,
+        workspaceRoot: main,
+        deletedAt: null,
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          environment: {
+            additionalFolders: [shared, sharedSub, missingDir],
+            repositories: [],
           },
         },
-        cwd: "/worktrees/left-1",
-        leftProject: {
-          additionalFolders: ["/shared/kept"],
-          repositoryIds: [],
+      } as unknown as Project;
+      const approvedPolicy = yield* resolvePolicyProjectAdditionalDirectories({
+        fs: Option.some(fs),
+        path: Option.some(path),
+        baseDir,
+        project: {
+          projectId,
+          workspaceRoot: main,
+          workspaceSettings: approvedProject.workspaceSettings,
         },
-        missingProjectFolder: false,
+        cwd: wtApproved,
+        leftProject: null,
       });
-      assert.deepEqual(leftKept, ["/projects/old", "/shared/kept"]);
-    }).pipe(Effect.provide(NodeServices.layer)),
+      const approvedTurn = yield* runTurnDirs({ project: approvedProject, cwd: wtApproved });
+      assert.deepEqual(approvedPolicy, [main, shared].toSorted());
+      assert.deepEqual(approvedPolicy, approvedTurn);
+      assert.notInclude(approvedPolicy, sharedSub);
+      assert.notInclude(approvedPolicy, outside);
+      assert.notInclude(approvedPolicy, missingDir);
+
+      // 3. Managed clone + worktree-set manifest with empty environment: grants [main, managed].
+      const managedPolicy = yield* resolvePolicyProjectAdditionalDirectories({
+        fs: Option.some(fs),
+        path: Option.some(path),
+        baseDir,
+        project: {
+          projectId,
+          workspaceRoot: main,
+          workspaceSettings: emptyProject.workspaceSettings,
+        },
+        cwd: wtManaged,
+        leftProject: null,
+      });
+      const managedTurn = yield* runTurnDirs({ project: emptyProject, cwd: wtManaged });
+      assert.deepEqual(managedPolicy, [main, managed].toSorted());
+      assert.deepEqual(managedPolicy, managedTurn);
+
+      // 4. leftProject thread keeping only a subset of approved folders.
+      const secondApproved = path.join(root, "shared-2");
+      yield* fs.makeDirectory(secondApproved);
+      const leftSourceProject = {
+        id: projectId,
+        workspaceRoot: main,
+        deletedAt: null,
+        workspaceSettings: {
+          ...DEFAULT_PROJECT_WORKSPACE_SETTINGS,
+          environment: {
+            additionalFolders: [shared, secondApproved],
+            repositories: [],
+          },
+        },
+      } as unknown as Project;
+      const leftState = {
+        projectId,
+        pinnedFolder: wtLeft,
+        additionalFolders: [shared],
+        repositoryIds: [],
+      };
+      const leftPolicy = yield* resolvePolicyProjectAdditionalDirectories({
+        fs: Option.some(fs),
+        path: Option.some(path),
+        baseDir,
+        project: {
+          projectId,
+          workspaceRoot: main,
+          workspaceSettings: leftSourceProject.workspaceSettings,
+        },
+        cwd: wtLeft,
+        leftProject: leftState,
+      });
+      const leftTurn = yield* runTurnDirs({
+        project: leftSourceProject,
+        cwd: wtLeft,
+        leftProject: leftState,
+      });
+      assert.deepEqual(leftPolicy, [main, shared].toSorted());
+      assert.deepEqual(leftPolicy, leftTurn);
+
+      // 5. Worktree thread whose project folder has been renamed away (missingProjectFolder undefined):
+      //    policy probes disk and omits the missing workspaceRoot, matching turn dispatch.
+      const renamedAway = path.join(root, "main-renamed-away");
+      yield* fs.rename(main, renamedAway);
+      const missingRootPolicy = yield* resolvePolicyProjectAdditionalDirectories({
+        fs: Option.some(fs),
+        path: Option.some(path),
+        baseDir,
+        project: {
+          projectId,
+          workspaceRoot: main,
+          workspaceSettings: approvedProject.workspaceSettings,
+        },
+        cwd: wtApproved,
+        leftProject: null,
+      });
+      const missingRootTurn = yield* runTurnDirs({ project: approvedProject, cwd: wtApproved });
+      assert.deepEqual(missingRootPolicy, [shared]);
+      assert.deepEqual(missingRootPolicy, missingRootTurn);
+      assert.notInclude(missingRootPolicy, main);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

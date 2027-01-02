@@ -71,11 +71,12 @@ function parseIpv4Octets(ip: string): readonly [number, number, number, number] 
   return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
 }
 
-function isPrivateOrMetadataIpv4(a: number, b: number, _c: number, _d: number): boolean {
+function isPrivateOrMetadataIpv4(a: number, b: number, c: number, _d: number): boolean {
   if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
   if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / shared address space
   if (a === 169 && b === 254) return true; // link-local & cloud metadata
   if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && c === 0) return true; // IETF protocol assignments (192.0.0.0/24)
   if (a === 192 && b === 168) return true;
   return false;
 }
@@ -139,7 +140,10 @@ export function isPrivateOrMetadataHost(host: string): boolean {
     if (isLoopback) return true; // ::1 (including expanded 0:0:0:0:0:0:0:1)
     if ((v6[0]! & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
     if ((v6[0]! & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((v6[0]! & 0xffc0) === 0xfec0) return true; // fec0::/10 deprecated site-local
     if ((v6[0]! & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    if (v6[0] === 0x2002) return true; // 2002::/16 6to4 (can encapsulate private IPv4)
+    if (v6[0] === 0x0064 && v6[1] === 0xff9b && v6[2] === 0x0001) return true; // 64:ff9b:1::/48 local-use NAT64
     // IPv4-mapped (::ffff:0:0/96), IPv4-compatible (::/96), and NAT64 well-known (64:ff9b::/96)
     const isV4Mapped = v6.slice(0, 5).every((h) => h === 0) && v6[5] === 0xffff;
     const isV4Compat = v6.slice(0, 6).every((h) => h === 0);
@@ -218,50 +222,52 @@ function parseConnectAuthority(authority: string): CodexApiProxyTarget | null {
   return Number.isInteger(port) ? { host, port } : null;
 }
 
-const safeDnsLookup: NodeNet.LookupFunction = (hostname, options, callback) => {
-  NodeDns.lookup(hostname, options, (err, address, family) => {
-    if (err !== null) {
-      callback(err, "", 4);
-      return;
-    }
-    if (Array.isArray(address)) {
-      const safe = address.filter((entry) => !isPrivateOrMetadataHost(entry.address));
-      if (safe.length === 0) {
+export function createSafeDnsLookup(
+  baseLookup: NodeNet.LookupFunction = NodeDns.lookup,
+): NodeNet.LookupFunction {
+  return (hostname, options, callback) => {
+    baseLookup(hostname, options, (err, address, family) => {
+      if (err !== null) {
+        callback(err, "", 4);
+        return;
+      }
+      if (Array.isArray(address)) {
+        const safe = address.filter((entry) => !isPrivateOrMetadataHost(entry.address));
+        if (safe.length === 0) {
+          callback(
+            Object.assign(new Error(`Refused private/metadata resolved address for ${hostname}`), {
+              code: "EACCES",
+            }),
+            [],
+          );
+          return;
+        }
+        callback(null, safe);
+        return;
+      }
+      if (isPrivateOrMetadataHost(address)) {
         callback(
-          Object.assign(new Error(`Refused private/metadata resolved address for ${hostname}`), {
-            code: "EACCES",
-          }),
-          [],
+          Object.assign(
+            new Error(`Refused private/metadata resolved address ${address} for ${hostname}`),
+            { code: "EACCES" },
+          ),
+          "",
+          family,
         );
         return;
       }
-      callback(null, safe);
-      return;
-    }
-    if (isPrivateOrMetadataHost(address)) {
-      callback(
-        Object.assign(
-          new Error(`Refused private/metadata resolved address ${address} for ${hostname}`),
-          { code: "EACCES" },
-        ),
-        "",
-        family,
-      );
-      return;
-    }
-    callback(null, address, family);
-  });
-};
+      callback(null, address, family);
+    });
+  };
+}
 
-/**
- * Starts a loopback-only HTTP CONNECT proxy scoped to `scope` so macOS Codex
- * sessions with `networkAccess: false` can reach OpenAI/ChatGPT API endpoints
- * while the kernel Seatbelt profile denies all non-localhost outbound traffic
- * (including direct `*:443` and DNS `*:53`).
- */
-export function startCodexApiProxy(input: {
+const safeDnsLookup: NodeNet.LookupFunction = createSafeDnsLookup();
+
+function startCodexApiProxyImpl(input: {
   readonly scope: Scope.Scope;
   readonly environment?: NodeJS.ProcessEnv | undefined;
+  readonly connectTimeoutMs: number;
+  readonly lookup: NodeNet.LookupFunction;
 }): Effect.Effect<CodexApiProxyHandle, CodexApiProxyError> {
   const extraTargets = extractEnvBaseUrlTargets(input.environment);
 
@@ -302,8 +308,8 @@ export function startCodexApiProxy(input: {
         const upstream = NodeNet.connect({
           host: parsed.host,
           port: parsed.port,
-          timeout: CONNECT_TIMEOUT_MS,
-          lookup: safeDnsLookup,
+          timeout: input.connectTimeoutMs,
+          lookup: input.lookup,
         });
         sockets.add(upstream);
         const cleanup = () => {
@@ -312,6 +318,9 @@ export function startCodexApiProxy(input: {
           if (!clientSocket.destroyed) clientSocket.destroy();
         };
         upstream.once("connect", () => {
+          // Clear the TCP connect timeout once the tunnel is established so quiet
+          // SSE reasoning streams, websockets, and keep-alive sockets are not severed.
+          upstream.setTimeout(0);
           clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
           if (head.length > 0) {
             upstream.write(head);
@@ -320,10 +329,14 @@ export function startCodexApiProxy(input: {
           clientSocket.pipe(upstream);
         });
         upstream.once("timeout", cleanup);
-        upstream.once("error", () => {
+        upstream.once("error", (err: Error & { readonly code?: string }) => {
           if (!clientSocket.destroyed) {
+            const reason =
+              err.code === "EACCES"
+                ? "Upstream target resolved to a blocked private or metadata address.\n"
+                : "Upstream connection failed.\n";
             clientSocket.write(
-              "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nUpstream connection failed.\n",
+              `HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${reason}`,
             );
           }
           cleanup();
@@ -392,4 +405,37 @@ export function startCodexApiProxy(input: {
     Effect.provideService(Scope.Scope, input.scope),
     Effect.map((entry) => entry.handle),
   );
+}
+
+/**
+ * Starts a loopback-only HTTP CONNECT proxy scoped to `scope` so macOS Codex
+ * sessions with `networkAccess: false` can reach OpenAI/ChatGPT API endpoints
+ * while the kernel Seatbelt profile denies all non-localhost outbound traffic
+ * (including direct `*:443` and DNS `*:53`).
+ */
+export function startCodexApiProxy(input: {
+  readonly scope: Scope.Scope;
+  readonly environment?: NodeJS.ProcessEnv | undefined;
+}): Effect.Effect<CodexApiProxyHandle, CodexApiProxyError> {
+  return startCodexApiProxyImpl({
+    scope: input.scope,
+    environment: input.environment,
+    connectTimeoutMs: CONNECT_TIMEOUT_MS,
+    lookup: safeDnsLookup,
+  });
+}
+
+/** @internal Test-only hook for exercising tunnel idle timeouts and DNS filtering. */
+export function startCodexApiProxyForTest(input: {
+  readonly scope: Scope.Scope;
+  readonly environment?: NodeJS.ProcessEnv | undefined;
+  readonly connectTimeoutMs?: number | undefined;
+  readonly lookup?: NodeNet.LookupFunction | undefined;
+}): Effect.Effect<CodexApiProxyHandle, CodexApiProxyError> {
+  return startCodexApiProxyImpl({
+    scope: input.scope,
+    environment: input.environment,
+    connectTimeoutMs: input.connectTimeoutMs ?? CONNECT_TIMEOUT_MS,
+    lookup: input.lookup ?? safeDnsLookup,
+  });
 }
