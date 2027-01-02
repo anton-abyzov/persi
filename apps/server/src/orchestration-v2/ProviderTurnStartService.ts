@@ -1850,11 +1850,23 @@ export const layer: Layer.Layer<
       });
       // The decision shell is read only when a note could be added: not for a thread
       // whose report an agent reads, and not in front of a command.
-      const openDecision = canCarryOpenDecisionNote(projection.thread, providerText)
+      const coordinatorThreadId =
+        projection.thread.lineage?.relationshipToParent === "subagent"
+          ? ((yield* projects.getById(projection.thread.projectId).pipe(
+              Effect.map(Option.getOrUndefined),
+              Effect.orElseSucceed(() => undefined),
+            ))?.workspaceSettings?.coordinatorThreadId ?? null)
+          : null;
+      const openDecision = canCarryOpenDecisionNote(
+        projection.thread,
+        providerText,
+        coordinatorThreadId,
+      )
         ? openDecisionOf(
             yield* projectionStore
               .getThreadShell(projection.thread.id)
               .pipe(Effect.orElseSucceed(() => null)),
+            coordinatorThreadId,
           )
         : null;
       // A decision that passes on another topic's question is only as open as

@@ -15874,7 +15874,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 deferredForContinuation = outcome !== "none";
               }
               if (!deferredForContinuation) {
-                yield* threadDispatch.withLock(parentThreadId, finalizeAppOwnedSubagent(threadId));
+                if (thread !== null && thread.latestRunId !== null) {
+                  yield* finalizeCompletedRunAfterContinuation(
+                    threadId,
+                    thread.latestRunId,
+                    parentThreadId,
+                  );
+                } else {
+                  yield* threadDispatch.withLock(
+                    parentThreadId,
+                    finalizeAppOwnedSubagent(threadId),
+                  );
+                }
               }
             }).pipe(
               Effect.catchCause((cause) =>

@@ -3,6 +3,7 @@ import {
   isPersonAnswer,
   type CardAnswerProvenance,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type ProviderInteractionMode,
@@ -10,6 +11,7 @@ import {
   type ThreadIncrementProgress,
   type ThreadPullRequestLink,
 } from "@specweave-studio/contracts";
+import { backgroundWorkHoldsCompletion } from "@specweave-studio/shared/orchestrationV2PendingBackgroundWork";
 import { UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX } from "@specweave-studio/shared/projectAttention";
 import { reportWaitReason } from "@specweave-studio/shared/reportDocument";
 import { visibleThreadPullRequests } from "@specweave-studio/shared/threadPullRequests";
@@ -943,7 +945,9 @@ export interface UnfinishedWorkShellSlice {
   readonly hasActionableProposedPlan: boolean;
   readonly reportedBlocker?: string | null | undefined;
   readonly reportedWait?: string | null | undefined;
-  readonly pendingBackgroundTasks?: ReadonlyArray<unknown> | undefined;
+  readonly pendingBackgroundTasks?:
+    | ReadonlyArray<Pick<OrchestrationV2PendingBackgroundTask, "kind">>
+    | undefined;
   readonly heldQueuedCount?: number | undefined;
   readonly lastErrorClass?: string | null | undefined;
 }
@@ -1026,7 +1030,7 @@ export function unfinishedWorkThreadEligible(input: {
     if (shell.reportedBlocker?.trim() && reportWaitReason(shell.reportedBlocker) !== null) {
       return false;
     }
-    if ((shell.pendingBackgroundTasks?.length ?? 0) > 0) return false;
+    if (backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? [])) return false;
     if ((shell.heldQueuedCount ?? 0) > 0) return false;
     if (shell.lastErrorClass != null) return false;
   }

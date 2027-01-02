@@ -857,4 +857,217 @@ describe("unfinishedWorkContinuation review round 25 follow-ups", () => {
       }),
     ).toBeNull();
   });
+
+  it("honors word-based scope limits, ignores product-behavior notes, and allows command dev servers", () => {
+    const threeTaskInc = {
+      ...activeIncrement(),
+      tasks: [
+        { id: "T-01", status: "done" as const, title: "First task" },
+        { id: "T-02", status: "planned" as const, title: "Second task" },
+        { id: "T-03", status: "planned" as const, title: "Third task" },
+      ],
+    } as unknown as ThreadIncrementProgress;
+
+    // Finding 1a: word-based scope limits as the only brief fail closed (never restart T-02/T-03).
+    for (const brief of [
+      "Build only the backend of increment 2143.",
+      "For increment 2143, build only the backend.",
+      "Implement increment 2143, but only the backend.",
+      "Implement the server part of increment 2143. The web part is being done elsewhere.",
+      "Implement the first task of increment 2143.",
+      "Fix the failing test in increment 2143, nothing beyond that.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", brief)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: workProgressItems,
+          completedAssistantText: "T-01 is done.",
+          defersToParent: false,
+          increment: threeTaskInc,
+        }),
+        brief,
+      ).toBeNull();
+    }
+
+    // Finding 1b: word-based scope limits and deferrals as later messages after a whole-increment brief.
+    for (const followup of [
+      "Fix the typo in the README. Nothing beyond that.",
+      "Ship T-01 as is, we will do the rest in a new increment.",
+      "Rename the button. We will finish the increment another day.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement increment 2143."),
+            personMessage("msg-2", followup),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: workProgressItems,
+          completedAssistantText: "T-01 is done.",
+          defersToParent: false,
+          increment: threeTaskInc,
+        }),
+        followup,
+      ).toBeNull();
+    }
+
+    // Positive controls for task-scoped bounds and later explicit resume:
+    const openFirstTaskInc = {
+      ...threeTaskInc,
+      tasks: [
+        { id: "T-01", status: "planned" as const, title: "First task" },
+        { id: "T-02", status: "planned" as const, title: "Second task" },
+        { id: "T-03", status: "planned" as const, title: "Third task" },
+      ],
+    } as unknown as ThreadIncrementProgress;
+    const firstTaskOpenDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Implement the first task of increment 2143.")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "Started T-01.",
+      defersToParent: false,
+      increment: openFirstTaskInc,
+    });
+    expect(firstTaskOpenDecision?.kind).toBe("increment");
+    if (firstTaskOpenDecision?.kind === "increment") {
+      expect(firstTaskOpenDecision.remainingTaskIds).toEqual(["T-01"]);
+    }
+
+    const upToT2Decision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Implement up to T-02, nothing beyond T-02.")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "T-01 is done.",
+      defersToParent: false,
+      increment: threeTaskInc,
+    });
+    expect(upToT2Decision?.kind).toBe("increment");
+    if (upToT2Decision?.kind === "increment") {
+      expect(upToT2Decision.remainingTaskIds).toEqual(["T-02"]);
+    }
+
+    const widenAfterBackendOnly = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMessage("msg-1", "Build only the backend of increment 2143."),
+        personMessage("msg-2", "Now finish the rest of increment 2143."),
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "T-01 is done.",
+      defersToParent: false,
+      increment: threeTaskInc,
+    });
+    expect(widenAfterBackendOnly?.kind).toBe("increment");
+    if (widenAfterBackendOnly?.kind === "increment") {
+      expect(widenAfterBackendOnly.remainingTaskIds).toEqual(["T-02", "T-03"]);
+    }
+
+    // Finding 2: ordinary completion notes describing product behavior or dev tips continue open tasks.
+    for (const reply of [
+      "T-01 is done. Added handling for rate limited requests.",
+      "T-01 is done. The worker now retries when blocked on a lock.",
+      "T-01 is done. You have to restart the dev server to see it.",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Implement increment 2143.")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: reply,
+        defersToParent: false,
+        increment: threeTaskInc,
+      });
+      expect(decision?.kind, reply).toBe("increment");
+      if (decision?.kind === "increment") {
+        expect(decision.remainingTaskIds).toEqual(["T-02", "T-03"]);
+      }
+    }
+
+    // Real external blockers and user-gate requirements still stop continuation.
+    for (const blockerReply of [
+      "T-01 is done. Blocked on missing API credentials for T-02.",
+      "T-01 is done. I updated the config and am now blocked on credentials.",
+      "T-01 is done. Added handling for rate limited requests, but T-02 is blocked on API access.",
+      "T-01 is done. You need to approve the deployment.",
+      "T-01 is done. You need to restart the VPN before I can continue.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", "Implement increment 2143.")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: workProgressItems,
+          completedAssistantText: blockerReply,
+          defersToParent: false,
+          increment: threeTaskInc,
+        }),
+        blockerReply,
+      ).toBeNull();
+    }
+
+    // Finding 3: a running dev server ("command") does not disable continuation, while waking tasks do.
+    const devServerDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: { ...baseShell, pendingBackgroundTasks: [{ kind: "command" }] },
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Implement increment 2143.")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "T-01 is done.",
+      defersToParent: false,
+      increment: threeTaskInc,
+    });
+    expect(devServerDecision?.kind).toBe("increment");
+    for (const wakingKind of ["subagent", "monitor", "workflow", "background_task"] as const) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: { ...baseShell, pendingBackgroundTasks: [{ kind: wakingKind }] },
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", "Implement increment 2143.")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: workProgressItems,
+          completedAssistantText: "T-01 is done.",
+          defersToParent: false,
+          increment: threeTaskInc,
+        }),
+        wakingKind,
+      ).toBeNull();
+    }
+  });
 });
