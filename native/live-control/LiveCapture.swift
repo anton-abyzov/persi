@@ -697,7 +697,7 @@ struct AgentFrame {
   /// When the shot had answered, in ms. The picture shows a moment between `t` and this, so it is a
   /// "before" picture only for an action after `done`. Zero: the moment is exactly `t`.
   var done: Double = 0
-  /// The time change detection uses for this picture.
+  /// When the shot had answered: a picture is a "before" one only for a step after this.
   var settled: Double { max(t, done) }
 
   /// Background windows that open or close do not matter here: the filter opts in known
@@ -794,9 +794,11 @@ struct AgentWaitWindow {
 /// may still be compared, or a browser's list of suggestions would hide what a step did.
 struct FrameStore {
   private(set) var newest: AgentFrame?
-  private(set) var recent: [(t: Double, grid: LumaGrid)] = []
+  /// `t`: when the shot answered. `start`: when it began. A shot under way when a step went out
+  /// may show a moment before the step, so it is neither the "before" picture nor proof of a change.
+  private(set) var recent: [(t: Double, start: Double, grid: LumaGrid)] = []
   /// Fix 1: the finer grids of the same frames, for a change wait aimed at one area.
-  private(set) var fine: [(t: Double, grid: FineGrid, width: Int, height: Int)] = []
+  private(set) var fine: [(t: Double, start: Double, grid: FineGrid, width: Int, height: Int)] = []
   private(set) var epoch = 0
   private(set) var line = 0
   private var guideArea: CGRect?
@@ -805,7 +807,7 @@ struct FrameStore {
   private var limit = GuidePatch.limit
   /// Set for a watch beside a control: the control itself, which never counts there.
   private var control: CGRect?
-  private var patches: [(t: Double, patch: GuidePatch)] = []
+  private var patches: [(t: Double, start: Double, patch: GuidePatch)] = []
 
   mutating func watch(_ area: CGRect?, localOnly: Bool = false, columns: Int = 1, limit: Int = GuidePatch.limit,
                       beside control: CGRect? = nil) {
@@ -820,7 +822,7 @@ struct FrameStore {
 
   private mutating func sample(_ frame: AgentFrame) {
     guard let guideArea, let patch = GuidePatch(frame.image, guideArea, limit: limit, without: control) else { return }
-    patches.append((frame.settled, patch))
+    patches.append((frame.settled, frame.t, patch))
     // The first one is what the rest compare with, so it stays. Large ones are kept briefly.
     if patches.count > (limit > GuidePatch.limit ? 90 : 600) { patches.remove(at: 1) }
   }
@@ -845,7 +847,7 @@ struct FrameStore {
     // One cell must move: a faint mean over a whole window says nothing.
     let moved = { (a: FineGrid, b: FineGrid) in a.changed(from: b, at: indices, mean: .infinity) }
     guard let prior = sized.last(where: { $0.t <= after }),
-          let t = sized.first(where: { $0.t > after && moved($0.grid, prior.grid) })?.t,
+          let t = sized.first(where: { $0.start > after && moved($0.grid, prior.grid) })?.t,
           nowMs >= t + window.hold, let newest, newest.t >= t + window.hold / 2,
           let settled = sized.last(where: { $0.t <= t + window.hold / 2 }), moved(settled.grid, prior.grid),
           !sized.contains(where: { $0.t > settled.t && moved($0.grid, settled.grid) })
@@ -882,12 +884,12 @@ struct FrameStore {
     newest = frame
     sample(frame)
     if let grid {
-      recent.append((frame.settled, grid))
+      recent.append((frame.settled, frame.t, grid))
       // At eight frames/s, retain a full bounded typing action and its change wait.
       if recent.count > 600 { recent.removeFirst(recent.count - 600) }
     }
     if let detail {
-      fine.append((frame.settled, detail, frame.map.frameWidth, frame.map.frameHeight))
+      fine.append((frame.settled, frame.t, detail, frame.map.frameWidth, frame.map.frameHeight))
       if fine.count > 240 { fine.removeFirst(fine.count - 240) }
     }
   }
@@ -903,7 +905,7 @@ struct FrameStore {
     guard started == line, let base = recent.last(where: { $0.t <= after }) else { return .lost }
     let beside = control != nil
     if !beside, let prior = patches.last(where: { $0.t <= after }),
-       let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t {
+       let t = patches.first(where: { $0.start > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t {
       return .atTarget(t)
     }
     // An insertion needs evidence inside the field. Another window repainting
@@ -914,17 +916,17 @@ struct FrameStore {
       let sized = fine.filter { $0.width == region.width && $0.height == region.height }
       let indices = FineGrid.cells(covering: region.rect, width: region.width, height: region.height)
       if let prior = sized.last(where: { $0.t <= after }) {
-        near = sized.first(where: { $0.t > after && $0.grid.changed(from: prior.grid, at: indices) })?.t
+        near = sized.first(where: { $0.start > after && $0.grid.changed(from: prior.grid, at: indices) })?.t
       }
     }
-    let whole = recent.first(where: { $0.t > after && $0.grid.changed(from: base.grid) })?.t
+    let whole = recent.first(where: { $0.start > after && $0.grid.changed(from: base.grid) })?.t
     if let near, whole.map({ near <= $0 }) ?? true { return .region(near) }
     if let whole { return .changed(whole) }
     if let window, let t = settledIn(window, after: after, nowMs: nowMs) { return .changed(t) }
     // The weakest sign: a few pixels beside the control. Anything larger may still follow, so it
     // counts only once nothing larger came for a moment.
     if beside, let prior = patches.last(where: { $0.t <= after }),
-       let t = patches.first(where: { $0.t > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t,
+       let t = patches.first(where: { $0.start > after && $0.patch.changed(from: prior.patch, columns: columns) })?.t,
        nowMs >= t + Self.besideMs {
       // It counts only when it stays. A flash is gone again half way, and a spinner or a running
       // clock keeps moving by itself. A still screen sends no pictures: then the newest one,

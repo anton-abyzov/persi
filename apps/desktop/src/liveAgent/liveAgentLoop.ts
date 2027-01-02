@@ -1170,6 +1170,8 @@ interface Turn {
    */
   quietPress?: boolean;
   atTarget?: boolean;
+  /** The last wait saw the change inside the acted area it was given (`by: "region"`). */
+  inRegion?: boolean;
   clickedTarget?: boolean | undefined;
   /** When the screen state this turn rests on was last read, on the desktop clock. */
   checkedAt: number;
@@ -1691,6 +1693,38 @@ function expectedTransition(
   if (label === "export") return /^export\b/.test(title);
   if (key === "cmd+p" || label === "print") return !title || /^print\b/.test(title);
   return hit && target?.role === "AXLink" && linkDestination(look);
+}
+
+/**
+ * The control an approved step acted on (the pressed or clicked element, or the focused one for a
+ * key) is no longer in the same window: Delete took its row with it. Elements are numbered per
+ * look, so this counts controls of that role and name; a list of Delete buttons has one fewer.
+ * Only a complete element list says something is missing.
+ */
+function controlGone(command: AgentCommand, before: ObserveFrame, look: ObserveFrame): boolean {
+  if (look.app.pid !== before.app.pid || look.app.bundleId !== before.app.bundleId) return false;
+  if (!before.window || look.window?.id !== before.window.id) return false;
+  if (before.controlsComplete !== true || look.controlsComplete !== true) return false;
+  const focus = before.focused;
+  const target =
+    command.verb === "press"
+      ? focus && !focus.isTextField
+        ? { role: focus.role, name: focus.name }
+        : undefined
+      : targetOf(command, before)?.element;
+  if (!target || !target.name.trim()) return false;
+  const count = (frame: ObserveFrame) =>
+    frame.elements.filter((item) => item.role === target.role && item.name === target.name).length;
+  const had = count(before);
+  if (had === 0 || count(look) >= had) return false;
+  // A closed confirm sheet takes its Delete with it, whatever was pressed: when a way out
+  // ("Cancel", "Don't Delete", "Keep") left too, the item may still be there.
+  const wayOut = (item: { role: string; name: string }) =>
+    /^(?:cancel|don[’']?t\b.*|no|keep\b.*|not now|dismiss|close)$/i.test(item.name.trim());
+  const outs = (frame: ObserveFrame) =>
+    frame.elements.filter((item) => wayOut(item)).map((item) => `${item.role} ${item.name}`);
+  const left = outs(look);
+  return outs(before).every((out) => left.includes(out));
 }
 
 const DRAWS_ITSELF =
@@ -3367,6 +3401,9 @@ export class LiveAgentLoop {
     // The person is in charge now: no later look of this request pulls them out of Persi.
     task.yieldSpent = true;
     task.switched = null;
+    // The model turn that was waiting for the next screen ends here. The request goes on under a
+    // new id, so its next screen starts a fresh model turn and the old one never sees it.
+    task.requestId = this.#deps.requestId();
     this.#next = [];
     this.#paused = true;
     this.#invalidate(true);
@@ -6377,12 +6414,16 @@ export class LiveAgentLoop {
         const open = task.open.get(i)!;
         const moved = otherView(open.turn.obs, turn.obs);
         const typed = open.deed?.kind === "type";
-        // Any part of the page can change by itself, so alone that says nothing about typed text.
-        if (task.steps[i] === "quiet") return later || (moved && !typed);
         // To answer, the picture is enough. A request to change something needs more: the words
         // for that are too many to list.
         const answers =
           asksToHear(task.original) && onlyLooksUp(task.original) && !asksToCommit(task.original);
+        // Any part of the page can change by itself, so alone that says nothing about typed text.
+        // A later step that worked proves itself, not this one: Search seen to work says nothing
+        // about "Paris" in its field. Only the same field or action settles it, in `#proven`.
+        // That holds when the person asked to hear something too: the answer is told, as a sight.
+        if (typed) return false;
+        if (task.steps[i] === "quiet") return (later && answers) || moved;
         // Only the first of two clicks went in, so nothing on the page shows the whole step.
         if (open.partial) return false;
         // A press the risk check let pass, whose effect no rule could name. Its own window went
@@ -6392,12 +6433,9 @@ export class LiveAgentLoop {
             later &&
             (answers ? moved : !asksToCommit(task.original) && otherWindow(open.turn.obs, turn.obs))
           );
-        // Typed text shows, so the picture says whether it is there. So does a table for the keys
-        // between its cells.
-        const inSheet =
-          open.turn.obs.op === "observe" &&
-          onSheet(open.turn.obs.app.bundleId, open.turn.focus ?? open.turn.obs.focused);
-        return task.steps[i] === "missed" && later && (typed || inSheet || answers);
+        // A step that missed its target ran nowhere, so a later step that worked cannot stand in
+        // for it. Only an answer the new picture shows settles a missed press.
+        return task.steps[i] === "missed" && later && answers;
       };
       if (doubts.every(settles))
         for (const i of doubts) {
@@ -7325,6 +7363,7 @@ export class LiveAgentLoop {
     turn.atTarget =
       reply.atTarget === true &&
       (reply.by !== "element" || (aim.obs !== undefined && aim.element !== undefined));
+    turn.inRegion = reply.by === "region" && aim.region !== undefined;
     return !turn.lostFrames && reply.changed && reply.t > after ? reply.t : null;
   }
 
@@ -7412,6 +7451,7 @@ export class LiveAgentLoop {
     turn.lastT = dispatch;
     turn.lostFrames = false;
     turn.atTarget = false;
+    turn.inRegion = false;
     const deed = task.deed;
     if (command.verb === "click") task.cell = { x: command.x, y: command.y, moves: 0 };
     let forget: (() => void) | null = null;
@@ -7522,17 +7562,35 @@ export class LiveAgentLoop {
     if (this.#stale(gen) || task.finished) return;
     // Once typing loses the comparison, a later screen or focus change cannot prove the write.
     const typing = command.verb === "type" || command.verb === "typeElement";
+    // An approved step (Delete by press, click or key) counts only where it acted, by the window it
+    // brings or closes, or by its control leaving the window: a repaint somewhere else on the
+    // screen says nothing about the item it was for. Without a target to watch, a changed frame
+    // alone never confirms it.
+    const approvedPress =
+      task.asked &&
+      !typing &&
+      flow === null &&
+      !launched &&
+      command.verb !== "move" &&
+      command.verb !== "scroll";
     // A key that moves between cells, or starts or ends a move, counts only where that shows.
-    const placed = typing || flow !== null;
+    const placed = typing || flow !== null || approvedPress;
+    const there = () => turn.atTarget || (approvedPress && turn.inRegion);
+    // Something changed after the act, even if a later wait for its own spot saw nothing more.
+    let changed = at !== null;
     // A change elsewhere came first: an approved step keeps the rest of its time for its own.
-    for (let i = 0; task.asked && placed && at !== null && !turn.atTarget; i++) {
+    for (let i = 0; task.asked && placed && at !== null && !there(); i++) {
       const left = Math.round(until - this.#deps.now());
       if (left <= 0 || i >= MAX_LATE_CHANGES) break;
       at = await this.#settle(task, turn, gen, left, aim, at);
       if (this.#stale(gen) || task.finished) return;
+      changed ||= at !== null;
     }
-    if (placed && !turn.atTarget) at = null;
-    if (launched || command.verb === "move" || (turn.lostFrames && !placed)) {
+    // A press that changed the screen only elsewhere, or lost the comparison, may still have
+    // brought the window it names: look once for that.
+    const elsewhere = approvedPress && !there() && (changed || turn.lostFrames);
+    if (placed && !there()) at = null;
+    if (launched || command.verb === "move" || (turn.lostFrames && !placed) || elsewhere) {
       let look = await this.#peek(task, gen);
       // t93: a cold launch shows a change (the old app stepping back) before the new app is in
       // front, so the first look can be too early. Look again, briefly, until it is or time is up.
@@ -7580,7 +7638,8 @@ export class LiveAgentLoop {
           ? opened !== undefined &&
             look.app.pid === opened.pid &&
             look.app.bundleId === opened.bundleId
-          : expectedTransition(command, before, look);
+          : expectedTransition(command, before, look) ||
+            (approvedPress && controlGone(command, before, look));
         if (matched) at = look.t;
         if (matched && launched)
           task.opened = followUpTarget(
