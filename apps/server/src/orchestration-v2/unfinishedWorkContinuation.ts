@@ -12,6 +12,7 @@ import {
   type ThreadPullRequestLink,
 } from "@specweave-studio/contracts";
 import { backgroundWorkHoldsCompletion } from "@specweave-studio/shared/orchestrationV2PendingBackgroundWork";
+import { latestExecutedRun } from "@specweave-studio/shared/orchestrationV2ThreadError";
 import { UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX } from "@specweave-studio/shared/projectAttention";
 import { reportWaitReason } from "@specweave-studio/shared/reportDocument";
 import { visibleThreadPullRequests } from "@specweave-studio/shared/threadPullRequests";
@@ -295,6 +296,7 @@ export interface UnfinishedWorkRunSlice {
   readonly startMessageId?: string | null | undefined;
   readonly queueHeld?: boolean | undefined;
   readonly startedAt?: unknown;
+  readonly completedAt?: unknown;
 }
 
 function latestMatchingMessage(
@@ -1003,14 +1005,7 @@ export function unfinishedWorkThreadEligible(input: {
   if (runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status) || run.queueHeld === true)) {
     return false;
   }
-  const latestExecuted = runs.reduce<UnfinishedWorkRunSlice | undefined>(
-    (current, candidate) =>
-      candidate.status !== "queued" &&
-      (current === undefined || candidate.ordinal > current.ordinal)
-        ? candidate
-        : current,
-    undefined,
-  );
+  const latestExecuted = latestExecutedRun(runs as never);
   if (latestExecuted?.id !== completedRunId || latestExecuted.status !== "completed") {
     return false;
   }

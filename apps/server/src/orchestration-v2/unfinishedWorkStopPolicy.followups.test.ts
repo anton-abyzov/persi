@@ -6,7 +6,10 @@ import {
 } from "@specweave-studio/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { decideUnfinishedWorkContinuation } from "./unfinishedWorkContinuation.ts";
+import {
+  decideUnfinishedWorkContinuation,
+  type UnfinishedWorkRunSlice,
+} from "./unfinishedWorkContinuation.ts";
 import {
   detectUnfinishedWorkAdmission,
   extractAssignedIncrementTaskKeys,
@@ -1401,5 +1404,87 @@ describe("unfinishedWorkContinuation review round 25 follow-ups", () => {
     const blankLines = `${"   \n".repeat(8000)}Implement increment 2143`;
     expect(isStopOrPauseText(blankLines)).toBe(false);
     expect(isNewWorkAssignmentText(blankLines)).toBe(true);
+  });
+
+  it("handles until/unparsed limits, person-gated task exclusions, merge holds, never-started cancelled runs, product-state replies, and ordinary briefs", () => {
+    const fiveTaskInc = {
+      ...activeIncrement(),
+      tasks: [
+        { id: "T-01", title: "Task 1", status: "done" },
+        { id: "T-02", title: "Task 2", status: "planned" },
+        { id: "T-03", title: "Task 3", status: "planned" },
+        { id: "T-04", title: "Task 4", status: "planned" },
+        { id: "T-05", title: "Task 5", status: "planned" },
+      ],
+    } as unknown as ThreadIncrementProgress;
+    const runWith = (msg: string, extraRuns: ReadonlyArray<UnfinishedWorkRunSlice> = []) =>
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          ...extraRuns,
+        ],
+        messages: [personMessage("msg-1", msg)],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done and verified.",
+        defersToParent: false,
+        increment: fiveTaskInc,
+      });
+
+    // Finding 1: until T-03 caps at T-03; unparsed "up to the migration" fails closed.
+    const untilDec = runWith("Implement increment 2143 until T-03");
+    expect(untilDec?.kind).toBe("increment");
+    if (untilDec?.kind === "increment") expect(untilDec.remainingTaskIds).toEqual(["T-02", "T-03"]);
+    expect(runWith("Implement increment 2143 up to the migration")).toBeNull();
+
+    // Finding 1: person-gated tasks are excluded while remaining tasks continue.
+    const waitsDec = runWith("Implement increment 2143. T-04 waits for my decision.");
+    expect(waitsDec?.kind).toBe("increment");
+    if (waitsDec?.kind === "increment")
+      expect(waitsDec.remainingTaskIds).toEqual(["T-02", "T-03", "T-05"]);
+    const needsDec = runWith("Implement increment 2143, T-05 needs my design first");
+    expect(needsDec?.kind).toBe("increment");
+    if (needsDec?.kind === "increment")
+      expect(needsDec.remainingTaskIds).toEqual(["T-02", "T-03", "T-04"]);
+
+    // Finding 1: merge-hold wording preserves publication hold.
+    for (const holdBrief of [
+      "Finish increment 2143, I will merge it",
+      "Implement increment 2143. Nobody merges before I have looked.",
+    ]) {
+      const dec = runWith(holdBrief);
+      expect(dec?.kind, holdBrief).toBe("increment");
+      expect(dec?.preservesPublicationHold, holdBrief).toBe(true);
+    }
+
+    // Finding 2: never-started cancelled queued run with higher ordinal does not disable continuation.
+    const cancelledQueuedDec = runWith("Implement increment 2143", [
+      { id: "run-2", ordinal: 2, status: "cancelled", startedAt: null, userMessageId: "msg-2" },
+    ]);
+    expect(cancelledQueuedDec?.kind).toBe("increment");
+
+    // Finding 3: product-state replies and removed legacy drafts are not unfinished-work admissions.
+    for (const reply of [
+      "Fixed. Three items remain in the cart after the refresh, as expected.",
+      "Merged. The cart list keeps two items remaining after undo.",
+      "Fixed the login bug and pushed. The old draft is incomplete and was removed.",
+    ]) {
+      expect(detectUnfinishedWorkAdmission(reply).matched, reply).toBe(false);
+    }
+
+    // Finding 4 + Nit 2: ordinary brief wording and "Do 2143" continue the increment.
+    for (const brief of [
+      "Implement increment 2143. When done, report back to me.",
+      "Implement increment 2143. Stop the dev server when finished.",
+      "Implement increment 2143. Keep commits small; cancel stale CI runs.",
+      "Implement increment 2143. Defer nothing.",
+      "Do 2143",
+    ]) {
+      const dec = runWith(brief);
+      expect(dec?.kind, brief).toBe("increment");
+    }
   });
 });
