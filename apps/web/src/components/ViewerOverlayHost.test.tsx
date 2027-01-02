@@ -47,6 +47,7 @@ vi.mock("./chat/OverlayThread", () => ({
 }));
 
 import VideoEditor from "./media/VideoEditor";
+import { RightPanelSheet } from "./RightPanelSheet";
 import { ToastProvider } from "./ui/toast";
 import { ViewerOverlayHost } from "./ViewerOverlayHost";
 
@@ -215,4 +216,32 @@ it("folds the thread away unless it owns what is open, and a tile replaces a lin
   expect(document.querySelector("[data-mock-linked]")).not.toBeNull();
   await tile();
   expect(document.querySelector("[data-mock-linked]")).toBeNull();
+});
+
+it("keeps the keyboard in the viewer when the thread beside it has its side panel open", async () => {
+  const closePanel = vi.fn();
+  const panel = (
+    <RightPanelSheet open animationDurationMs={0} onClose={closePanel}>
+      <button type="button">Panel tab</button>
+    </RightPanelSheet>
+  );
+  const threadRef = { environmentId: "env" as EnvironmentId, threadId: "thread" as ThreadId };
+  const entry = { title: "clip.webm", kind: "Video", badge: null, detail: null, threadRef };
+  await act(() => root.render(<ViewerOverlayHost renderThread={() => panel} />));
+  await act(() =>
+    useViewerOverlayStore
+      .getState()
+      .open({ key: "video", ...entry, origin: null, trail: [], onBack: null }),
+  );
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  const header = document.querySelector(".viewer-overlay-head")!;
+  expect(header.closest('[aria-hidden="true"]')).toBeNull();
+  expect(document.activeElement?.closest("[data-viewer-overlay]")).not.toBeNull();
+  await act(() =>
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(useViewerOverlayStore.getState().active).toBeNull();
+  expect(closePanel).not.toHaveBeenCalled();
 });
