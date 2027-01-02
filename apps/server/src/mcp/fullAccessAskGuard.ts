@@ -307,12 +307,21 @@ function allStepsAreStatus(text: string): boolean {
   return steps.length > 0 && steps.every((step) => isStatusOrConditionStep(step));
 }
 
+const FAILING_CI_OR_CONFLICT_STATUS =
+  /\b(?:ci|checks?|tests?|build|pipeline|lint|typecheck)\s+(?:is|are|remain|still)\s+(?:red|failing|failed|broken|errored)\b|\b(?:failing|failed|red)\s+(?:ci|checks?|tests?|build)\b|\bmerge\s+conflicts?\b|\bhas\s+conflicts?\b/i;
+
 function sentenceAsksForProcessStep(
   questionOnly: string,
   header: string | undefined,
   combinedQuestionText: string,
   allowOpenQuestionFraming: boolean,
 ): boolean {
+  if (
+    FAILING_CI_OR_CONFLICT_STATUS.test(combinedQuestionText) &&
+    /\b(?:merge|squash|ship)\b/i.test(questionOnly)
+  ) {
+    return false;
+  }
   const sentences = splitSentences(questionOnly);
   const unwrappedHeader = header ? unwrapLinksAndInlineCode(header) : "";
   // Any sentence that asks a question, proposes an action, or states an

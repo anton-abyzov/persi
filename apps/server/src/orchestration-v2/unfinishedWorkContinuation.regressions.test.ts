@@ -784,7 +784,8 @@ describe("unfinishedWorkContinuation regressions", () => {
       ).toBeNull();
     }
 
-    // Later work instructions replace an earlier Stop or read-only scope limit.
+    // Unrelated new work instructions after an earlier Stop or read-only scope limit allow their
+    // own turn (catching unfinished-work admissions on the new work) without restarting the old stopped increment.
     for (const [first, second] of [
       ["Only review T-01", "Implement the login page"],
       ["Stop.", "Fix the login bug in the header"],
@@ -804,12 +805,33 @@ describe("unfinishedWorkContinuation regressions", () => {
           subagents: [],
           completedRunId: "run-2",
           completedRunTurnItems: [{ type: "file_change" }],
-          completedAssistantText: "Started the work.",
+          completedAssistantText: "Done with the new request.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected unrelated new work not to restart old stopped increment: "${first}" -> "${second}"`,
+      ).toBeNull();
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", first, { createdAt: "2027-01-01T10:00:00.000Z" }),
+            personMessage("msg-2", second, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Started the new work, but it is not finished yet.",
           defersToParent: false,
           increment: activeIncrement(),
         })?.kind,
-        `expected new work instruction to clear prior limit: "${first}" -> "${second}"`,
-      ).toBe("increment");
+        `expected premature stop on new work to continue via admission: "${first}" -> "${second}"`,
+      ).toBe("admission");
     }
 
     // Ordinary briefs with publication limits or UI noun lists are not Stops.
@@ -1268,12 +1290,139 @@ describe("unfinishedWorkContinuation regressions", () => {
           subagents: [],
           completedRunId: "run-2",
           completedRunTurnItems: [{ type: "file_change" }],
-          completedAssistantText: "Started the work.",
+          completedAssistantText: "Finished the new request.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected unrelated new work not to restart old stopped increment: ${newWork}`,
+      ).toBeNull();
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            {
+              ...personMessage("msg-1", "Implement increment 2143", {
+                createdAt: "2027-01-01T10:00:00.000Z",
+              }),
+              runId: "run-1",
+            },
+            {
+              ...personMessage("msg-2", newWork, { createdAt: "2027-01-01T10:05:00.000Z" }),
+              runId: "run-2",
+            },
+          ],
+          allTurnItems: [stopButtonItem],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Started the work, but it is not finished yet.",
           defersToParent: false,
           increment: activeIncrement(),
         })?.kind,
-        `expected new work directive to clear Stop button: ${newWork}`,
-      ).toBe("increment");
+        `expected new work directive after Stop button to catch premature stops via admission: ${newWork}`,
+      ).toBe("admission");
+    }
+
+    // Round 9: publication hold + stop in the same sentence still stops.
+    for (const holdAndStop of [
+      "Finish T-01. Don't merge and stop here.",
+      "Implement T-01. Don't merge it, wait for my review.",
+      "Implement T-01. Don't deploy, and don't start T-02.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", holdAndStop)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Finished T-01.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected stop after publication hold to stay active: ${holdAndStop}`,
+      ).toBeNull();
+    }
+
+    // Round 9: plan edits stay inside a plan-only limit; unrelated fix after Stop does not restart increment.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Plan only, no code changes.", {
+            createdAt: "2027-01-01T10:00:00.000Z",
+          }),
+          personMessage("msg-2", "Update the plan with the risks.", {
+            createdAt: "2027-01-01T10:05:00.000Z",
+          }),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        completedAssistantText: "Updated the plan with the risks.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+
+    // Round 9: closing question or user-approval need stops both increment and admission paths.
+    for (const reply of [
+      "T-01 is done. Which database should T-02 use? I recommend Postgres.",
+      "T-01 is done. I need your approval before I change the schema in T-02.",
+      "The migration is unfinished. I need your approval on the schema.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", "Work on increment 2143")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: reply,
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected question/approval reply not to continue: ${reply}`,
+      ).toBeNull();
+    }
+
+    // Round 9: Russian negated, mid-message, and "только" stops suppress continuation.
+    for (const ruStop of [
+      "Не продолжай",
+      "Сделай T-01 и остановись",
+      "Сделай T-01 и больше ничего",
+      "Не продолжай дальше, только T-01.",
+    ]) {
+      expect(isUserStopOrPauseRequest(personMessage("msg-ru", ruStop)), ruStop).toBe(true);
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", ruStop)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "T-01 выполнен.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected Russian stop to suppress continuation: ${ruStop}`,
+      ).toBeNull();
     }
 
     expect(
