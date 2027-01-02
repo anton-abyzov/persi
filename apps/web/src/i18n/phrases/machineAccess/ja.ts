@@ -126,4 +126,37 @@ export const machineAccessJa: PhraseCatalog = {
     "このマシンのエージェントはすでに {machines} で作業を開始できます。ここから新しいマシンを管理するには、そのマシンで参加用の行を作成し、ここに貼り付けます。",
   "Allow agent work separately. A new key can clear existing limits.":
     "エージェントの作業は別途許可してください。新しいキーによって既存の制限が解除される場合があります。",
+  "Ends {date}. It does not renew by itself.": "{date} に終了します。自動では更新されません。",
+  "Agents on {here} can start work on {there} with {level}.":
+    "{here} のエージェントは {there} で {level} の作業を開始できます。",
+  "Agents on {here} can start work on {there}.":
+    "{here} のエージェントは {there} で作業を開始できます。",
+  "This access ends {date}.": "このアクセスは {date} に終了します。",
+  "Extend starts a new term now. {there} sets its length, normally 30 days. It replaces the time left and does not add to it.":
+    "延長すると、今から新しい期間が始まります。長さは {there} が決め、通常は 30 日です。残り時間に足されるのではなく、置き換わります。",
+  "Nobody has to approve it on {there}, and work already running there continues.":
+    "{there} 側での承認は不要で、そこで実行中の作業は続きます。",
+  "{here} does not renew this access by itself, so it ends unless you extend it. Screen sharing and remote unlock have their own dates and do not change.":
+    "{here} はこのアクセスを自動では更新しないため、延長しなければ終了します。画面共有とリモートロック解除には別の期限があり、変わりません。",
+  "Extended. {here} can start work on {there} until {date}.":
+    "延長しました。{here} は {date} まで {there} で作業を開始できます。",
+  "Extended. {here} can start work on {there}.":
+    "延長しました。{here} は {there} で作業を開始できます。",
+  "Before this it ended {date}.": "これまでの終了日時は {date} でした。",
+  "This access changed less than a minute ago, so this change was not sent. Check the end date on this line and try again in a minute if it is still the old one.":
+    "このアクセスは 1 分以内に変更されたため、この変更は送信されませんでした。この行の終了日を確認し、古いままなら 1 分後にもう一度お試しください。",
+  "Extended {here}'s access to {there}": "{here} から {there} へのアクセスを延長しました",
+  "Extend now": "今すぐ延長",
+  "This access changed less than a minute ago. It ends {date}.":
+    "このアクセスは 1 分以内に変更されました。{date} に終了します。",
+  "This access changed less than a minute ago.": "このアクセスは 1 分以内に変更されました。",
+  "Access can change once a minute, so there is nothing more to send now.":
+    "アクセスを変更できるのは 1 分に 1 回なので、今は送るものがありません。",
+  "Asking {there} for a new term…": "{there} に新しい期間を依頼しています…",
+  "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.":
+    "{there} の応答をまだ待っています。接続が遅いと 1 分以上かかることがあります。閉じてもかまいません。結果はこの行に表示されます。",
+  "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.":
+    "{here} には {there} で使える鍵がないため、{there} で作成したワンタイムコードが必要です。先にこの行の下に貼り付けてください。そこで実行中の作業は続きます。",
+  "That change did not go through. Refresh Machines and check this line before trying again.":
+    "この変更は反映されませんでした。「マシン」を更新し、この行を確認してからもう一度お試しください。",
 };

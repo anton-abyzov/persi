@@ -159,7 +159,9 @@ export function requestFleetWorkersAllow(
       group: "studioFleet",
       method: "POST",
       url: (base) => environmentEndpointUrl(base, "/api/studio/fleet/workers/allow"),
-      timeoutMs: 30000,
+      // Up to 8 requests to the other machine, 10 s each, and the server finishes a change
+      // it started: giving up sooner would report a failure that then goes through.
+      timeoutMs: 90000,
       request: ({ client, headers }) => client.allowFleetWorkers({ headers, payload: input }),
     });
   });

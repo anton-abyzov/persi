@@ -6024,8 +6024,6 @@ export const ru: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} не может начинать работу на {to}",
   "Allow it on {there} in Settings > Machines": "Разрешите это на {there} в «Настройки > Машины»",
   "Set up {here} to start work on {there}": "Настроить {here}, чтобы начинать работу на {there}",
-  "Ends {date}. {here} cannot renew it by itself.":
-    "Закончится {date}. {here} не может продлить это автоматически.",
   Extend: "Продлить",
   "Extend {here}'s access to {there}": "Продлить доступ {here} к {there}",
   "Only on {machine}": "Только на {machine}",

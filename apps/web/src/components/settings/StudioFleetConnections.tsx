@@ -4,7 +4,7 @@ import { toastManager } from "../ui/toast";
 import { txNow, useTx, useLocale } from "../../i18n";
 import { hasRelayRoute } from "@specweave-studio/client-runtime/connection";
 import { Link } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { CheckIcon, LaptopIcon, RefreshCwIcon } from "lucide-react";
 import {
   AuthAccessWriteScope,
@@ -104,7 +104,9 @@ import {
   requestAccountConnection,
   useMachineActions,
   workKey,
+  noteMachineActionDone,
 } from "./machineAction";
+import { extendRefusal } from "./extendAccess.logic";
 
 /** A listener's bind address does not describe Tailscale Serve or an SSH tunnel. */
 export function StudioListenerRow({
@@ -208,6 +210,14 @@ export function StudioFleetConnections({
     >
   >({});
   // Why the last change from a card's outgoing line did not take; it shows on that line.
+  // An answer can arrive after this page is gone; it is then said in a toast instead.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [lineError, setLineError] = useState<{
     readonly id: string;
     readonly text: string;
@@ -343,7 +353,9 @@ export function StudioFleetConnections({
       onLine ? setLineError(text === null ? null : { id: machine.id, text }) : setError(text);
     const report = (text: string) => {
       fail(text);
-      if (!onLine) toastManager.add({ type: "error", title: machine.label, description: text });
+      // The line says it while this page is up. Once it is gone the answer has nowhere to show.
+      if (!onLine || !mounted.current)
+        toastManager.add({ type: "error", title: machine.label, description: text });
     };
     operation.watch((message) => {
       report(message);
@@ -391,8 +403,13 @@ export function StudioFleetConnections({
               locale,
               txNow,
               workersAllowed(machine.workers),
+              onLine ? machine.workers : null,
             ),
           });
+          noteMachineActionDone(
+            workKey(environmentId, machine.environmentId),
+            allowed.workers.expiresAt,
+          );
         }
         // The list may have been read again since the press: the answer replaces what it says now.
         if (onLine) {
@@ -411,7 +428,7 @@ export function StudioFleetConnections({
           [machine.id]: { ...draft, pairingCode: "", ...(composed ? { over: null } : {}) },
         }));
     } catch (failure) {
-      report(actionError(failure));
+      report((onLine ? extendRefusal(failure, txNow) : null) ?? actionError(failure));
     } finally {
       operation.finish();
       if (onLine) setWorkerDrafts((current) => draftsAfterAnswer(current, machine.id));

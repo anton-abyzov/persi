@@ -12,6 +12,7 @@ import { type ReactNode, useState } from "react";
 import {
   actionError,
   beginMachineAction,
+  noteMachineActionDone,
   useMachineAction,
   workKey,
 } from "./settings/machineAction";
@@ -35,6 +36,7 @@ import { workAccessResult } from "./settings/machineAccessCopy";
 import { serverReaches } from "./settings/machinesSettings.logic";
 import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
+import { extendRefusal } from "./settings/extendAccess.logic";
 import { toastManager } from "./ui/toast";
 
 const HiddenNews = Schema.Array(Schema.String);
@@ -227,10 +229,19 @@ function EndingNotice({
       if (!failure)
         toastManager.add({
           type: "success",
-          ...workAccessResult(hereLabel, there, workers, locale, tx, true),
+          ...workAccessResult(
+            hereLabel,
+            there,
+            workers,
+            locale,
+            tx,
+            true,
+            news.machine.workers ?? null,
+          ),
         });
+      if (!failure) noteMachineActionDone(key, workers.expiresAt);
     } catch (failure) {
-      setError(actionError(failure));
+      setError(extendRefusal(failure, tx) ?? actionError(failure));
     } finally {
       operation.finish();
     }

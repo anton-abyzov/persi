@@ -5,6 +5,8 @@ import {
   unconfirmed,
   useMachineAction,
   workKey,
+  useMachineActionDoneAt,
+  useMachineActionDoneEnd,
 } from "./machineAction";
 import { toastManager } from "../ui/toast";
 import { renderRich } from "../../i18n/rich";
@@ -460,6 +462,8 @@ export function MachineRow({
   const incomingAction = useMachineAction(workKey(row.environmentId, primaryEnvironmentId ?? ""));
   const outgoingKey = workKey(primaryEnvironmentId ?? "", row.environmentId);
   const outgoingAction = useMachineAction(outgoingKey);
+  const outgoingChangedAt = useMachineActionDoneAt(outgoingKey);
+  const outgoingExtendedTo = useMachineActionDoneEnd(outgoingKey);
   const opening = useMachineAction(appKey(row.environmentId));
   const asking = outgoingAction?.action === "ask";
   const [askError, setAskError] = useState<string | null>(null);
@@ -660,6 +664,9 @@ export function MachineRow({
             <OutgoingAccessControls
               access={{ ...access, busy: access.busy || !!outgoingAction }}
               working={outgoingAction?.action === "allow"}
+              slow={outgoingAction?.slow === true}
+              changedAt={outgoingChangedAt}
+              extendedTo={outgoingExtendedTo}
               here={hereLabel}
               there={nickname}
               asks={

@@ -53,6 +53,7 @@ import {
   type DirectionLine,
   type OutgoingAccess,
 } from "./machineDirections.logic";
+import { ExtendAccessPopover } from "./ExtendAccessPopover";
 import { SettingHelp } from "./SettingHelp";
 import { TeamRulesInert } from "./TeamRulesLock";
 
@@ -607,8 +608,16 @@ export function OutgoingAccessControls({
   there,
   asks = false,
   working = false,
+  slow = false,
+  changedAt = null,
+  extendedTo = null,
 }: {
   working?: boolean;
+  /** The change under way passed its deadline with no answer. */
+  slow?: boolean;
+  /** When this window last changed this access, null when it has not. */
+  changedAt?: number | null;
+  extendedTo?: string | null;
   access: OutgoingAccessLine;
   here: string;
   there: string;
@@ -646,28 +655,35 @@ export function OutgoingAccessControls({
           onPick={access.onPick}
         />
         <WorkerAccessHelp machineLabel={there} />
-        {view.confirm === null ? null : (
+        {view.confirm === null ? null : view.confirm === "extend" ? (
+          <ExtendAccessPopover
+            workers={access.workers}
+            here={here}
+            there={there}
+            busy={busy}
+            working={working}
+            slow={slow}
+            changedAt={changedAt}
+            extendedTo={extendedTo}
+            error={access.error}
+            needsCode={view.needsCode && !access.pairingCode.trim()}
+            onConfirm={() => {
+              pressed.current = "extend";
+              access.onConfirm();
+            }}
+          />
+        ) : (
           <Button
             size="xs"
-            variant={view.confirm === "change" ? "default" : "outline"}
             className="shrink-0"
             disabled={busy}
-            aria-label={
-              view.confirm === "extend"
-                ? tx("Extend {here}'s access to {there}", { here, there })
-                : undefined
-            }
             data-direction-action={CONFIRM_ACTIONS[view.confirm]}
             onClick={() => {
               pressed.current = view.confirm;
               access.onConfirm();
             }}
           >
-            {working
-              ? tx("Saving…")
-              : view.confirm === "extend"
-                ? tx("Extend")
-                : tx("Change access")}
+            {working ? tx("Saving…") : tx("Change access")}
           </Button>
         )}
       </div>

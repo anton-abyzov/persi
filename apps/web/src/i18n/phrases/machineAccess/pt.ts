@@ -127,4 +127,37 @@ export const machineAccessPt: PhraseCatalog = {
     "Os agentes daqui já podem iniciar trabalho em {machines}. Para gerenciar outra máquina daqui, crie a linha nela e cole aqui.",
   "Allow agent work separately. A new key can clear existing limits.":
     "Autorize o trabalho dos agentes separadamente. Uma nova chave pode remover limites existentes.",
+  "Ends {date}. It does not renew by itself.": "Termina em {date}. Não se renova sozinho.",
+  "Agents on {here} can start work on {there} with {level}.":
+    "Os agentes em {here} podem iniciar trabalho em {there} com {level}.",
+  "Agents on {here} can start work on {there}.":
+    "Os agentes em {here} podem iniciar trabalho em {there}.",
+  "This access ends {date}.": "Este acesso termina em {date}.",
+  "Extend starts a new term now. {there} sets its length, normally 30 days. It replaces the time left and does not add to it.":
+    "Estender inicia um novo prazo agora. {there} define a duração, normalmente 30 dias. Ele substitui o tempo restante e não é somado a ele.",
+  "Nobody has to approve it on {there}, and work already running there continues.":
+    "Ninguém precisa aprovar em {there}, e o trabalho que já está em andamento lá continua.",
+  "{here} does not renew this access by itself, so it ends unless you extend it. Screen sharing and remote unlock have their own dates and do not change.":
+    "{here} não renova este acesso sozinho, então ele termina se você não estender. O compartilhamento de tela e o desbloqueio remoto têm datas próprias e não mudam.",
+  "Extended. {here} can start work on {there} until {date}.":
+    "Estendido. {here} pode iniciar trabalho em {there} até {date}.",
+  "Extended. {here} can start work on {there}.":
+    "Estendido. {here} pode iniciar trabalho em {there}.",
+  "Before this it ended {date}.": "Antes, terminava em {date}.",
+  "This access changed less than a minute ago, so this change was not sent. Check the end date on this line and try again in a minute if it is still the old one.":
+    "Este acesso mudou há menos de um minuto, então esta mudança não foi enviada. Confira a data de término nesta linha e tente de novo em um minuto se ainda for a antiga.",
+  "Extended {here}'s access to {there}": "Acesso de {here} a {there} estendido",
+  "Extend now": "Estender agora",
+  "This access changed less than a minute ago. It ends {date}.":
+    "Este acesso mudou há menos de um minuto. Termina em {date}.",
+  "This access changed less than a minute ago.": "Este acesso mudou há menos de um minuto.",
+  "Access can change once a minute, so there is nothing more to send now.":
+    "O acesso pode mudar uma vez por minuto, então não há mais nada a enviar agora.",
+  "Asking {there} for a new term…": "Pedindo um novo prazo a {there}…",
+  "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.":
+    "Ainda aguardando {there}. Em uma conexão lenta, isso pode levar mais de um minuto. Você pode fechar isto: a linha mostra o resultado.",
+  "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.":
+    "{here} não tem uma chave válida em {there}, então é preciso um código de uso único criado em {there}. Cole-o primeiro abaixo desta linha. O trabalho que já está em andamento lá continua.",
+  "That change did not go through. Refresh Machines and check this line before trying again.":
+    "Essa mudança não foi aplicada. Atualize Máquinas e confira esta linha antes de tentar de novo.",
 };

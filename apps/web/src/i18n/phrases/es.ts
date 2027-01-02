@@ -6053,8 +6053,6 @@ export const es: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} no puede empezar trabajo en {to}",
   "Allow it on {there} in Settings > Machines": "Permítelo en {there} en Ajustes > Máquinas",
   "Set up {here} to start work on {there}": "Configurar {here} para empezar trabajo en {there}",
-  "Ends {date}. {here} cannot renew it by itself.":
-    "Termina el {date}. {here} no puede renovarlo por sí solo.",
   Extend: "Prolongar",
   "Extend {here}'s access to {there}": "Prolongar el acceso de {here} a {there}",
   "Only on {machine}": "Solo en {machine}",

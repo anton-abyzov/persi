@@ -5778,7 +5778,6 @@ export const zh: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} 不能在 {to} 上开始工作",
   "Allow it on {there} in Settings > Machines": "请在 {there} 的 设置 > 机器 中允许",
   "Set up {here} to start work on {there}": "设置 {here}，使其可以在 {there} 上开始工作",
-  "Ends {date}. {here} cannot renew it by itself.": "{date} 结束。{here} 无法自动续期。",
   Extend: "延长",
   "Extend {here}'s access to {there}": "延长 {here} 对 {there} 的访问权限",
   "Only on {machine}": "仅在 {machine} 上",

@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@specweave-studio/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -54,7 +55,8 @@ const makeLayer = (input: {
     ),
     Layer.provideMerge(layerConfig),
     Layer.provideMerge(NodeServices.layer),
-    Layer.provide(
+    // Merged, so the lines a call writes in the test's own fiber are captured too.
+    Layer.provideMerge(
       Logger.layer(
         [
           Logger.make(({ message }) => {
@@ -420,6 +422,64 @@ describe("FleetWorkerGrants", () => {
       expect((yield* grants.credential("m1")).access).toBe("full-access");
       // The second grant replaced the first session on the other machine.
       expect(machine.revokedSessions).toContain("old");
+    }).pipe(Effect.provide(makeLayer({ machine })));
+  });
+
+  it.effect("extending at the same level starts a new term and records both ends", () => {
+    const machine = fakeMachine();
+    const logs: string[] = [];
+    return Effect.gen(function* () {
+      yield* setNow(NOW);
+      const grants = yield* FleetWorkerGrants.FleetWorkerGrants;
+      const first = yield* grants.allow({ machineId: "m1", access: "auto" });
+      const refused = yield* grants.allow({ machineId: "m1", access: "auto" }).pipe(Effect.flip);
+      expect(refused.reason).toBe("rate_limited");
+      const tenDays = Duration.toMillis(Duration.days(10));
+      yield* setNow(NOW + tenDays);
+      const extended = yield* grants.allow({ machineId: "m1", access: "auto" });
+      // A new term from the press, not time added to what was left.
+      expect(Date.parse(extended.expiresAt ?? "") - Date.parse(first.expiresAt ?? "")).toBe(
+        tenDays,
+      );
+      const outcomes = logs.filter((line) => line.includes("Worker access change finished."));
+      expect(outcomes).toHaveLength(3);
+      expect(outcomes[1]).toContain('"outcome":"rate_limited"');
+      expect(outcomes[2]).toContain('"outcome":"minted"');
+      expect(outcomes[2]).toContain(`"previousExpiresAt":"${first.expiresAt}"`);
+      expect(outcomes[2]).toContain(`"expiresAt":"${extended.expiresAt}"`);
+      expect(outcomes.join("\n")).not.toContain("mcp-token");
+    }).pipe(Effect.provide(makeLayer({ machine, logs })));
+  });
+
+  it.effect("finishes a started change when the window that asked gives up", () => {
+    const base = fakeMachine();
+    let reached = () => {};
+    let release = () => {};
+    const atToken = new Promise<void>((resolve) => (reached = resolve));
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const machine = {
+      ...base,
+      fetcher: (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (new URL(String(input)).pathname === "/oauth/mcp/token") {
+          reached();
+          await held;
+        }
+        return base.fetcher(input, init);
+      }) as typeof fetch,
+    };
+    return Effect.gen(function* () {
+      yield* setNow(NOW);
+      const grants = yield* FleetWorkerGrants.FleetWorkerGrants;
+      const asking = yield* grants
+        .allow({ machineId: "m1", access: "auto" })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => atToken);
+      // The sign-in exists on the other machine by now; giving up must not drop it here.
+      const givingUp = yield* Fiber.interrupt(asking).pipe(Effect.forkChild);
+      release();
+      yield* Fiber.join(givingUp);
+      expect((yield* grants.status("m1")).status).toBe("allowed");
+      expect((yield* grants.credential("m1")).accessToken).toBe("mcp-token-auto-1");
     }).pipe(Effect.provide(makeLayer({ machine })));
   });
 

@@ -68,6 +68,14 @@ const SCENES = {
   "asked-here": { ranOut: true, asks: { canAsk: true, here: true } },
   /** Access there ends in 3 days and does not renew. */
   ending: { ending: true, asks: { canAsk: true } },
+  /** Access there ends in 12 days, so Extend moves its end (2156). */
+  aging: { aging: true },
+  /** The same, with the answer held until the page is told to give it. */
+  "aging-held": { aging: true, held: true },
+  /** The same, with Garden Mac out of reach for the change. */
+  "aging-refused": { aging: true, fails: "unreachable" },
+  /** The same, changed elsewhere less than a minute ago. */
+  "aging-limited": { aging: true, limited: true },
   "screen-ready": { screen: "ready" },
   /** Sharing is on there, but macOS does not let Persi record the screen. */
   "screen-blocked": { screen: "blocked" },
@@ -91,6 +99,12 @@ interface Scene {
   readonly noIncoming?: boolean;
   readonly legacyExpired?: boolean;
   readonly ending?: boolean;
+  /** The grant ends before a new term would, so an extension shows two ends. */
+  readonly aging?: boolean;
+  /** A change is answered only when `window.fixture.answer()` is called. */
+  readonly held?: boolean;
+  /** A change is refused by the one-minute limit. */
+  readonly limited?: boolean;
   readonly asks?: {
     readonly canAsk: boolean;
     readonly state?: "waiting" | "received" | "declined";
@@ -343,7 +357,7 @@ const hardware = (cpuModel: string, cpuCores: number, memoryGiB: number, machine
 const ALLOWED: StudioFleetWorkers = {
   status: "allowed",
   access: "full-access",
-  expiresAt: ENDS,
+  expiresAt: scene.aging ? new Date(NOW + 12 * 24 * 60 * 60_000).toISOString() : ENDS,
   renewable: scene.renewable === true,
   problem: null,
 };
@@ -482,6 +496,11 @@ export const useMachineWorkGrants = () => ({
 export const readStudioFleetSnapshot = () => fleet.read();
 
 const answered = () => new Promise((done) => setTimeout(done, 100));
+/** Answers a held change waits for; `answerHeld` gives them. */
+const held: Array<() => void> = [];
+export const answerHeld = () => {
+  for (const answer of held.splice(0)) answer();
+};
 const setWorkers = (id: string, workers: StudioFleetWorkers) => {
   const now = fleet.read();
   fleet.set({
@@ -498,6 +517,9 @@ export async function allowStudioFleetWorkers(
 ): Promise<StudioFleetWorkersResult> {
   record("allowWorkers", input);
   await answered();
+  if (scene.held) await new Promise<void>((answer) => held.push(answer));
+  if (scene.limited)
+    throw new Error("Wait a minute before allowing workers on this machine again.");
   // As a server answers it: the grant in force, with why nothing changed beside it.
   if (scene.fails)
     return {
@@ -509,7 +531,8 @@ export async function allowStudioFleetWorkers(
     workers: setWorkers(input.id, {
       status: "allowed",
       access: input.access,
-      expiresAt: new Date(Date.now() + 60 * 24 * 60 * 60_000).toISOString(),
+      // As a server answers it: a new 30-day term from the press, whatever was left.
+      expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60_000).toISOString(),
       renewable: scene.renewable === true,
       problem: null,
     }),

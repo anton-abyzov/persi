@@ -783,12 +783,17 @@ describe("the access level on the outgoing line", () => {
     const { card, outgoing, done } = await mount(line);
     expect(outgoing.dataset.directionAllowed).toBe("yes");
     expect(level(outgoing)!.textContent).toBe("Auto");
-    expect(outgoing.textContent).toMatch(
-      /Ends January 2\d\. Studio Mac cannot renew it by itself\./u,
-    );
+    expect(outgoing.textContent).toMatch(/Ends January 2\d\. It does not renew by itself\./u);
     const extend = outgoing.querySelector<HTMLButtonElement>('[data-direction-action="extend"]')!;
     expect(extend.textContent).toBe("Extend");
+    // The first press only says what Extend does; nothing is sent until it is confirmed.
     await act(async () => extend.click());
+    expect(line.onConfirm).not.toHaveBeenCalled();
+    const popup = document.querySelector<HTMLElement>('[data-extend-phase="explain"]')!;
+    expect(popup.textContent).toContain("replaces the time left and does not add to it");
+    const confirm = popup.querySelector<HTMLButtonElement>('[data-extend-action="confirm"]')!;
+    expect(confirm.textContent).toBe("Extend now");
+    await act(async () => confirm.click());
     expect(line.onConfirm).toHaveBeenCalledTimes(1);
     expect(outgoing.querySelector("[aria-controls$='-details']")).toBeNull();
     expect(card.querySelector('[data-setup-step="outgoing"]')).toBeNull();

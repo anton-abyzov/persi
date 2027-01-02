@@ -6033,8 +6033,6 @@ export const ja: PhraseCatalog = {
   "{from} can't start work on {to}": "{from} は {to} で作業を開始できません",
   "Allow it on {there} in Settings > Machines": "{there} の 設定 > マシン で許可してください",
   "Set up {here} to start work on {there}": "{here} が {there} で作業を開始できるよう設定",
-  "Ends {date}. {here} cannot renew it by itself.":
-    "{date} に終了します。{here} だけでは更新できません。",
   Extend: "延長",
   "Extend {here}'s access to {there}": "{here} の {there} へのアクセスを延長",
   "Only on {machine}": "{machine} のみ",

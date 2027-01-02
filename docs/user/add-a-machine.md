@@ -70,8 +70,12 @@ can start work on Studio Mac".
 
 - **Change it.** Pick another access in that list, then choose **Change access**. Nothing changes
   until you do.
-- **Extend it.** When Work Laptop cannot renew the access by itself, the line shows the day it ends.
-  Choose **Extend** to allow it again at the same access.
+- **Extend it.** When the access does not renew by itself, the line shows the day it ends. Choose
+  **Extend** to see what it does, then **Extend now**. It starts a new term from that moment at the
+  same access. Studio Mac sets the length, normally 30 days. The new term replaces the time left and
+  does not add to it. Nobody has to approve it on Studio Mac, and work already running there
+  continues. The result shows the new end and the one it replaced. Access can change once a
+  minute. Screen sharing and remote unlock have their own dates and do not change.
 - **When it cannot be renewed from Work Laptop**, ask Studio Mac. See the next section.
 
 You need **Manage access** on Work Laptop to change it. If a change does not take, the line says why

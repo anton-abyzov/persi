@@ -129,4 +129,37 @@ export const machineAccessRu: PhraseCatalog = {
     "Здешние агенты уже могут запускать работу на {machines}. Чтобы управлять отсюда новой машиной, создайте строку на ней и вставьте сюда.",
   "Allow agent work separately. A new key can clear existing limits.":
     "Работа агентов разрешается отдельно. Новый ключ может снять действующие ограничения.",
+  "Ends {date}. It does not renew by itself.": "Закончится {date}. Сам он не продлевается.",
+  "Agents on {here} can start work on {there} with {level}.":
+    "Агенты на {here} могут начинать работу на {there} с уровнем «{level}».",
+  "Agents on {here} can start work on {there}.":
+    "Агенты на {here} могут начинать работу на {there}.",
+  "This access ends {date}.": "Этот доступ закончится {date}.",
+  "Extend starts a new term now. {there} sets its length, normally 30 days. It replaces the time left and does not add to it.":
+    "Продление начинает новый срок с этого момента. Его длину задаёт {there}, обычно это 30 дней. Новый срок заменяет оставшееся время, а не прибавляется к нему.",
+  "Nobody has to approve it on {there}, and work already running there continues.":
+    "На {there} ничего подтверждать не нужно, и уже идущая там работа продолжится.",
+  "{here} does not renew this access by itself, so it ends unless you extend it. Screen sharing and remote unlock have their own dates and do not change.":
+    "{here} не продлевает этот доступ сам, поэтому без продления он закончится. У общего экрана и удалённой разблокировки свои сроки, они не меняются.",
+  "Extended. {here} can start work on {there} until {date}.":
+    "Продлено. {here} может начинать работу на {there} до {date}.",
+  "Extended. {here} can start work on {there}.":
+    "Продлено. {here} может начинать работу на {there}.",
+  "Before this it ended {date}.": "До этого доступ заканчивался {date}.",
+  "This access changed less than a minute ago, so this change was not sent. Check the end date on this line and try again in a minute if it is still the old one.":
+    "Этот доступ менялся меньше минуты назад, поэтому это изменение не отправлено. Проверьте дату окончания в этой строке и повторите через минуту, если она прежняя.",
+  "Extended {here}'s access to {there}": "Доступ {here} к {there} продлён",
+  "Extend now": "Продлить сейчас",
+  "This access changed less than a minute ago. It ends {date}.":
+    "Этот доступ менялся меньше минуты назад. Он закончится {date}.",
+  "This access changed less than a minute ago.": "Этот доступ менялся меньше минуты назад.",
+  "Access can change once a minute, so there is nothing more to send now.":
+    "Доступ можно менять раз в минуту, так что сейчас отправлять нечего.",
+  "Asking {there} for a new term…": "Запрашиваем у {there} новый срок…",
+  "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.":
+    "Всё ещё ждём {there}. При медленном соединении это может занять больше минуты. Подсказку можно закрыть: результат появится в строке.",
+  "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.":
+    "У {here} нет рабочего ключа на {there}, поэтому нужен одноразовый код, созданный на {there}. Сначала вставьте его под этой строкой. Уже идущая там работа продолжится.",
+  "That change did not go through. Refresh Machines and check this line before trying again.":
+    "Это изменение не прошло. Обновите «Машины» и проверьте эту строку, прежде чем повторять.",
 };
