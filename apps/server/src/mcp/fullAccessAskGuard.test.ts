@@ -669,6 +669,16 @@ describe("fullAccessAskRefusal", () => {
         [{ label: "Proceed" }, { label: "Not yet" }],
       ],
       [
+        "ship change that raises price for everyone",
+        "Ship the change that raises the price for everyone?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "ship fix that removes paid accounts",
+        "Should I ship the fix that removes paid accounts?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
         "push changes to production",
         "Should I push these changes to production?",
         [{ label: "Proceed" }, { label: "Not yet" }],
@@ -857,6 +867,12 @@ describe("fullAccessAskRefusal", () => {
         "All 708 tests passed. Should I merge PR #12?",
         [{ label: "Proceed" }, { label: "Not yet" }],
       ],
+      [
+        "run preflight and hyphenated build-and-test",
+        "Should I run preflight and build-and-test?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      ["ship PR number", "Should I ship PR #12?", [{ label: "Proceed" }, { label: "Not yet" }]],
     ];
     for (const [label, question, options, header] of mustRefuseRoutine) {
       expect(ask(question, options, header ? { header } : undefined)?.category, label).toBe(

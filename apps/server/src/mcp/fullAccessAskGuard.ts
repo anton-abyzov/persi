@@ -89,9 +89,9 @@ const AGENT_WRITTEN_GATE =
   /\b(?:(?:the|delegated|coordinator(?:'s)?|worker)\s+brief\s+(?:forbids|prohibits|blocks|stops|forbade|prohibited|has\s+(?:a\s+)?hard\s+stop|says\s+(?:not\s+to|to\s+(?:stop|halt|block|wait|avoid|preserve|keep\b[^.!?\n]{0,40}\bout))|requires\s+(?:stopping|halting|waiting|approval|confirmation))|blocked at gate \d+|gate \d+\b[^.!?\n]{0,60}\b(?:block|stop|fail|wait|preserve|occup)|hard stop\b[^.!?\n]{0,60}\b(?:brief|gate|window|script|check))\b/i;
 
 const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
-  /\b(?:merge\s+and\s+ship(?:\s+(?:it|now|this(?:\s+(?:pr|pull request|branch|fix|commit))?|the\s+(?:pr|pull request|branch|fix|commit)))?(?=\s*(?:$|[?!.,;]))|merge\b[^.!?\n]{0,60}\b(?:pr|pull request|it|now|this\s+(?:pr|branch|change|fix))|ship\b[^.!?\n]{0,40}\b(?:pr|pull request|(?:this|the)\s+(?:(?:[a-z0-9_-]+\s+){0,3}(?:pr|pull request|branch|commit|fix)|change))(?![^.!?\n]{0,30}\bto\s+(?:customers?|users?|clients?|subscribers?|npm|pypi|crates\.io|homebrew|prod(?:uction)?)\b))\b/i,
+  /\b(?:merge\s+and\s+ship(?:\s+(?:it|now|this(?:\s+(?:pr|pull request|branch|fix|commit))?|the\s+(?:pr|pull request|branch|fix|commit)))?(?=\s*(?:$|[?!.,;]))|merge\b[^.!?\n]{0,60}\b(?:pr|pull request|it|now|this\s+(?:pr|branch|change|fix))|ship\b[^.!?\n]{0,40}\b(?:(?:pr|pull request)(?:\s*#?\d+)?|(?:this|the)\s+(?:(?:[a-z0-9_-]+\s+){0,3}(?:(?:pr|pull request)(?:\s*#?\d+)?|branch|commit|fix)|change))(?:\s+now)?(?=\s*(?:$|[?!.,;])))\b/i,
   /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|one\s+more|extra|confirmation)\s+review(?!\s+(?:passed|succeeded|finished|completed|is\s+green)\b)|re-?review|review\s+(?:round|cap|pass)|round\s+\d+\b[^.!?\n]{0,30}\breview|run\s+(?:a\s+|the\s+|another\s+|one\s+more\s+)?review)\b/i,
-  /\b(?:re-?scan|re-?run|retry|run|execute)\b[^.!?\n]{0,60}\b(?:tests?|suite|checks?|ci|lint|build(?:\s+and\s+test)?|typecheck|skills?|verification|verify|pass|preflight|npm\s+test|pnpm\s+test|vitest|pytest)\b/i,
+  /\b(?:re-?scan|re-?run|retry|run|execute)\b[^.!?\n]{0,60}\b(?:tests?|suite|checks?|ci|lint|build(?:[- ]+and[- ]+test)?|typecheck|skills?|verification|verify|pass|preflight|npm\s+test|pnpm\s+test|vitest|pytest)\b/i,
   /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push(?:ing)?\s+(?:(?:the|this|these|my|our)\s+)?(?:branch|changes|commits?|work)\b(?![^.!?\n]{0,30}\bto\s+(?:prod(?:uction)?|staging|live|customers?|users?|clients?|subscribers?|npm|pypi)\b)|open\s+(?:a\s+)?(?:pr|pull request)|post(?:ing)?\s+(?:(?:a|the|this)\s+)?(?:comment\s+|update\s+)?(?:to|on)\s+(?:(?:the|this)\s+)?(?:pr|pull\s+request)\b|author\s+email)\b/i,
   /\binstall(?:ing)?\b[^.!?\n]{0,60}\b(?:locked\s+)?(?:dependencies|deps|packages|node_modules|lockfile)\b/i,
   /\bclean(?:ing)?\s+up\s+(?:the\s+)?(?:temp|temporary)\s+files?\b/i,
@@ -230,7 +230,7 @@ function splitActionSteps(text: string): ReadonlyArray<string> {
   const protectedText = normalizeApostrophes(text)
     .replaceAll(/\bgo\s+ahead\s+and\s+/giu, "")
     .replaceAll(/\bmerge\s+and\s+ship\b/giu, "merge_AND_ship")
-    .replaceAll(/\bbuild\s+and\s+test\b/giu, "build_AND_test")
+    .replaceAll(/\bbuild(?:[- ]+and[- ]+)test\b/giu, "build_AND_test")
     .replaceAll(/\bvskill\s+and\s+specweave\b/giu, "vskill_AND_specweave")
     .replaceAll(/\blint\s+and\s+test\b/giu, "lint_AND_test")
     .replaceAll(/\bformat\s+and\s+lint\b/giu, "format_AND_lint");

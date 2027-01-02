@@ -44,13 +44,20 @@ function normalizeApostrophes(text: string): string {
   return text.replaceAll(/[\u2018\u2019]/gu, "'");
 }
 
+const STANDALONE_WAIT_OR_STOP =
+  /^\s*(?:(?:ok(?:ay)?|no|nope|nah|actually|thanks|thank\s+you|alright|all\s+right|hey|hi)\s*[,!.:—–-]*\s*)*(?:wait|hold\s+(?:on|off)|stop|pause|halt|cancel|abort)\s*[.!—–-]*$/iu;
+
 const STOP_LEADING_FILLER =
-  /^\s*(?:(?:ok(?:ay)?|no|nope|nah|yes|yeah|yep|actually|thanks|thank\s+you|got\s+it|alright|all\s+right|great|cool|understood|noted|sure|hey|hi)\s*[,!.:—–-]*\s*|wait\s*[,!.:—–-]+\s*)*(?:(?:can\s+you|could\s+you|would\s+you|please|just|let's|lets)\s+)*/iu;
+  /^\s*(?:(?:ok(?:ay)?|no|nope|nah|yes|yeah|yep|actually|thanks|thank\s+you|got\s+it|alright|all\s+right|great|cool|understood|noted|sure|hey|hi)\s*[,!.:—–-]*\s*|wait\s*[,!.:—–-]+\s*(?=\S))*(?:(?:can\s+you|could\s+you|would\s+you|please|just|let's|lets)\s+)*/iu;
 
 const USER_STOP_LEADING_VERB = /^(?:stop|pause|halt|cancel|abort)\b/iu;
 
 const USER_STOP_PHRASE =
-  /^(?:hold\s+(?:off|on|for\s+now)\b|wait\s+(?:for\s+me|before)\b|do\s+not\s+(?:continue|proceed|run|edit|build|make\s+changes)\b|don't\s+(?:continue|proceed|run|edit|build|make\s+changes)\b|leave\s+the\s+rest\b)/iu;
+  /^(?:hold\s+(?:off|on|for\s+now)\b|wait\s+(?:for\s+(?:me|my\s+\w+)|before|until\s+i\b)\b|do\s+not\s+(?:continue|proceed|run|edit|build|implement|start|begin|touch|modify|change|write\s+(?:any\s+)?code|make\s+changes)\b|don't\s+(?:continue|proceed|run|edit|build|implement|start|begin|touch|modify|change|write\s+(?:any\s+)?code|make\s+changes)\b|leave\s+the\s+rest\b)/iu;
+
+// Mid-message stop, wait, or explicit scope limits anywhere in a person's message.
+const MID_MESSAGE_STOP_OR_SCOPE_LIMIT =
+  /(?:(?:^|[.,!?;—–-]\s*|\b(?:and|then)\s+)(?:(?:stop|pause|halt|cancel|abort)(?=\s*(?:$|[.,!?;—–-]|\b(?:here|now|there|for\s+(?:now|today)|after\s+(?:that|this|t-\d+)|before\b)))|wait\s+(?:for\s+(?:me|my\s+\w+)|before\b|until\s+i\b|here|a\s+(?:sec|second|min|minute|moment))\b|hold\s+(?:off|on)\b)|\b(?:do\s+not|don't|never)\s+(?:continue|proceed|go\s+on|implement|start|begin|touch|edit|modify|change|write\s+(?:any\s+)?code|make\s+changes|work\s+on)\b|\b(?:that(?:'s|\s+is)\s+enough|enough\s+for\s+(?:now|today)|done\s+for\s+(?:now|today)|call\s+it\s+a\s+day|leave\s+the\s+rest(?:\s+for\s+(?:now|later|tomorrow))?)\b|\b(?:(?:do|implement|finish|complete|work\s+on)\s+t-\d+\s+only|only\s+(?:do|implement|finish|complete|work\s+on)\s+t-\d+|just\s+(?:write|draft|make|update|show|outline)\s+(?:the\s+)?plan\b|plan\s+only\b|for\s+my\s+review\s+before\b))/iu;
 
 // Any deferral, check-with-me, or negative continuation phrase keeps Stop final.
 const STOP_DEFER_OR_CHECK_WITH_PERSON =
@@ -211,10 +218,13 @@ export function isUserStopOrPauseRequest(
   if (!isGenuinePersonMessage(message, turnItems)) return false;
   const text = normalizeApostrophes(message?.text?.trim() ?? "");
   if (text.length === 0) return false;
+  if (STANDALONE_WAIT_OR_STOP.test(text)) return true;
   const stripped = text.replace(STOP_LEADING_FILLER, "");
   if (stripped.length === 0) return false;
   if (USER_STOP_PHRASE.test(stripped)) return true;
-  if (!USER_STOP_LEADING_VERB.test(stripped)) return false;
+  if (!USER_STOP_LEADING_VERB.test(stripped)) {
+    return MID_MESSAGE_STOP_OR_SCOPE_LIMIT.test(text);
+  }
   if (STOP_DEFER_OR_CHECK_WITH_PERSON.test(stripped)) return true;
   const technicalMatch = TECHNICAL_STOP_OBJECT.exec(stripped);
   if (technicalMatch !== null) {
@@ -772,11 +782,34 @@ function stripNonProseForAdmission(text: string): string {
  * statements ("nothing remains unfinished", "no chapter remains unfinished"),
  * external ownership/waits, code blocks, blockquotes, and quoted excerpts.
  */
+const SENTENCE_PRIOR_NEGATOR =
+  /\b(?:none|nothing|neither|zero|0\s+(?:tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?)|no\s+longer|no\s+(?:remaining\s+|open\s+|other\s+|more\s+|further\s+|pending\s+)?(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?|issues?|blockers?))\b/iu;
+
+const PAST_FIX_OR_UI_STATE_SENTENCE =
+  /(?:^\s*(?:fixed|resolved|repaired|tested|added\s+(?:a\s+)?test|handles?|shows?|displays?|when\b)|\b(?:bug\s+where|issue\s+where|case\s+where|spinner|toast|banner|badge|label)\b[^.!?\n]{0,60}\b(?:when|while|if)\b)/iu;
+
+function hasUnnegatedUnfinishedSentence(cleaned: string): boolean {
+  const sentences = cleaned
+    .split(/(?<=[.!?])\s+|\n+/u)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+  for (const sentence of sentences) {
+    if (sentence.endsWith("?")) continue;
+    if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) continue;
+    const match = EXPLICIT_UNFINISHED_DELIVERABLE.exec(sentence);
+    if (match === null) continue;
+    const prefix = sentence.slice(0, match.index);
+    if (SENTENCE_PRIOR_NEGATOR.test(prefix)) continue;
+    return true;
+  }
+  return false;
+}
+
 export function detectUnfinishedWorkAdmission(
   assistantText: string | null | undefined,
 ): UnfinishedWorkAdmission {
   const cleaned = stripNonProseForAdmission(assistantText ?? "");
-  if (cleaned.length === 0) {
+  if (cleaned.length === 0 || cleaned.endsWith("?")) {
     return { matched: false, preservesPublicationHold: false };
   }
   const explicitPrematureStop = EXPLICIT_PREMATURE_STOP.test(cleaned);
@@ -786,7 +819,7 @@ export function detectUnfinishedWorkAdmission(
   ) {
     return { matched: false, preservesPublicationHold: false };
   }
-  const matched = explicitPrematureStop || EXPLICIT_UNFINISHED_DELIVERABLE.test(cleaned);
+  const matched = explicitPrematureStop || hasUnnegatedUnfinishedSentence(cleaned);
   return {
     matched,
     preservesPublicationHold: matched && PUBLICATION_HOLD_PATTERN.test(cleaned),

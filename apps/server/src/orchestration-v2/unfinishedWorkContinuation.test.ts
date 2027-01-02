@@ -1144,6 +1144,13 @@ describe("unfinishedWorkContinuation", () => {
       "Stop the dev server. I'll test it myself.",
       "Stop asking. I've had enough.",
       "Stop asking, enough for now, thanks.",
+      "Do T-01 only, then stop.",
+      "Wait.",
+      "Just write the plan, do not implement yet.",
+      "Don't start T-02 yet",
+      "Do not touch the code",
+      "Implement T-01, then wait for my review before T-02",
+      "That is enough for today",
     ];
     for (const phrase of mustStopPhrases) {
       expect(
@@ -1169,6 +1176,8 @@ describe("unfinishedWorkContinuation", () => {
       "Stop the dev server, then finish. I'll be away.",
       "Stop asking me and don't stop until it's done",
       "Stop asking, you have enough information",
+      "Don't publish yet, finish the six-chapter video.",
+      "Wait, don't stop until the tests pass.",
       "Continue",
     ];
     for (const phrase of nonStopPhrases) {
@@ -1197,6 +1206,22 @@ describe("unfinishedWorkContinuation", () => {
     ).toBe(false);
     expect(
       detectUnfinishedWorkAdmission("The PR is not ready yet; checks are pending.").matched,
+    ).toBe(false);
+    expect(detectUnfinishedWorkAdmission("None of the chapters remain unfinished.").matched).toBe(
+      false,
+    );
+    expect(
+      detectUnfinishedWorkAdmission("Nothing in this increment remains unfinished.").matched,
+    ).toBe(false);
+    expect(
+      detectUnfinishedWorkAdmission(
+        "Fixed the bug where the spinner showed when a download is not complete yet.",
+      ).matched,
+    ).toBe(false);
+    expect(
+      detectUnfinishedWorkAdmission(
+        "The login page is still unfinished. Should I build it or drop it?",
+      ).matched,
     ).toBe(false);
 
     // Round 3 Medium #4: releasing a queued person message (pre-Stop createdAt) onto a later run clears Stop.

@@ -800,12 +800,16 @@ function EnvironmentNotifications({
           identity: deliveryKey!,
           soundChanged: !prior?.actions.some((candidate) => candidate.deliveryKey === deliveryKey),
         }));
+      const hasNewObservedMessageAction =
+        hasObservedMessageAction &&
+        (!sameCarriedMessageBlocker ||
+          observedMessageDeliveryKey !== prior?.carriedMessageDeliveryKey);
       // New clients never announce historical operational failures or completions.
       if (prior) {
         if (
           attention &&
           attention !== prior.attention &&
-          !(status === "failed" && hasObservedMessageAction)
+          !(status === "failed" && hasNewObservedMessageAction)
         )
           candidates.push({ kind: "operational", identity: attention, soundChanged: true });
         else if (
