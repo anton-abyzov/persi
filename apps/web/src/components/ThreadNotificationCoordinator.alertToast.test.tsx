@@ -633,6 +633,49 @@ describe("an input-needed card says which thread asks what (1772)", () => {
       vi.useRealTimers();
     }
   });
+
+  it("alerts on an open question after a usage-limit stop auto-resumes and finishes cleanly (2143)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T09:05:00.000Z"));
+    try {
+      state.mode = "notifications-and-sound";
+      state.focused = false;
+      state.visible = "hidden";
+      state.level = "all";
+
+      await render();
+      // Initial blocker alerts once.
+      state.blocker = 'Say "publish X" to post the draft.';
+      state.runId = "run-17";
+      state.revision = "2026-09-13T09:01:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(1);
+
+      // Person replies -> run starts, hits usage limit while carrying the blocker.
+      state.latestUserAuthoredMessageAt = "2026-09-13T09:02:00.000Z";
+      state.idle = false;
+      state.limited = true;
+      state.runId = "run-18";
+      state.revision = "2026-09-13T09:02:05.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(2);
+      expect(state.notification.mock.calls[1]?.[1]?.body).toBe("Usage limit reached");
+
+      // Persi auto-resumes after the usage limit and finishes with the same question still open:
+      // the episode was not consumed during the limit stop, so the question alerts cleanly.
+      state.limited = false;
+      state.runId = "run-19";
+      state.completedAt = "2026-09-13T09:03:00.000Z";
+      state.revision = "2026-09-13T09:03:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(3);
+      expect(state.notification.mock.calls[2]?.[1]?.body).toContain(
+        'Say "publish X" to post the draft.',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // 1936: a toast says where it comes from and stays off the subagent on screen.

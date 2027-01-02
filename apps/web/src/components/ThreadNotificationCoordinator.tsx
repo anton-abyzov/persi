@@ -572,10 +572,14 @@ function EnvironmentNotifications({
         questionGoesToLeadIn(environmentId, thread, threadById, coordinatorThreadId),
         coordinatorThreadId,
       );
-      // A limit stop already alerts through the run's own "Usage limit reached"
-      // notice below, so its attention item raises no second one.
+      // A limit stop or failure already alerts through the run's own operational
+      // notice below; do not start a fresh message-blocker episode while limited
+      // or failed so an automatic resume that finishes with the question still
+      // open alerts cleanly instead of losing both notifications.
+      const operationalFailureOrLimit = status === "limited" || status === "failed";
       const observedActions = classifyProjectActions(observation).filter(
-        (action) => action.reason !== "limit",
+        (action) =>
+          action.reason !== "limit" && !(action.reason === "message" && operationalFailureOrLimit),
       );
       const messageBlockerScope = JSON.stringify([
         environmentId,

@@ -45,18 +45,25 @@ function normalizeApostrophes(text: string): string {
 }
 
 const STOP_LEADING_FILLER =
-  /^\s*(?:(?:ok(?:ay)?|no|nope|nah|thanks|thank\s+you|got\s+it|alright|all\s+right|great|cool|understood|noted|sure|hey|hi)\s*[,!.:—–-]*\s*)*(?:(?:please|let's|lets)\s+)*/iu;
+  /^\s*(?:(?:ok(?:ay)?|no|nope|nah|yes|yeah|yep|actually|thanks|thank\s+you|got\s+it|alright|all\s+right|great|cool|understood|noted|sure|hey|hi)\s*[,!.:—–-]*\s*|wait\s*[,!.:—–-]+\s*)*(?:(?:can\s+you|could\s+you|would\s+you|please|just|let's|lets)\s+)*/iu;
 
 const USER_STOP_LEADING_VERB = /^(?:stop|pause|halt|cancel|abort)\b/iu;
 
 const USER_STOP_PHRASE =
   /^(?:hold\s+(?:off|on|for\s+now)\b|wait\s+(?:for\s+me|before)\b|do\s+not\s+(?:continue|proceed|run|edit|build|make\s+changes)\b|don't\s+(?:continue|proceed|run|edit|build|make\s+changes)\b|leave\s+the\s+rest\b)/iu;
 
-const TECHNICAL_STOP_OBJECT =
-  /^(?:stop|pause|halt|cancel|abort)\s+(?:the\s+|that\s+|this\s+|old\s+|stale\s+|running\s+|local\s+|background\s+|dev\s+|preview\s+|app\s+|web\s+|api\s+|test\s+|ci\s+)*(?:server|dev\s+server|daemon|container|docker|process|service|watcher|vite|webpack|emulator|simulator|port\b|cron|recording|tunnel|proxy|listener|database|postgres|redis|nginx|ci\s+run|workflow\s+run|old\s+run|build\s+job)\b/iu;
+// Any deferral, check-with-me, or negative continuation phrase keeps Stop final.
+const STOP_DEFER_OR_CHECK_WITH_PERSON =
+  /\b(?:with\s+me|for\s+me|to\s+me|before\s+(?:you|we|proceeding|continuing|going\s+on)|tomorrow|later|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next\s+week|when\s+i\s+(?:say|tell|ask|am\s+back|return)|until\s+i\b|only\s+(?:when|if|after)\b|after\s+i\b|i'll\s+take\s+over|don't\s+(?:continue|proceed|go\s+on|run)|do\s+not\s+(?:continue|proceed|go\s+on|run)|never\s+continue)\b/iu;
 
-const STOP_FOLLOWED_BY_CONTINUE =
-  /(?:[,;—–-]\s*|\b(?:and|then)\s+|[.!?]\s+)(?:(?:then|now|just|please)\s+)*(?!do\s+not\b|don't\b|never\b|not\b)(?:continue|keep\s+going|proceed|resume|finish|complete|implement|build|fix|ship|merge|restart|re-?run|run\s+the\s+tests?|verify|check|go\s+ahead)\b/iu;
+// Technical target whose noun ends the object phrase (not "the database migration",
+// "the service rewrite", or "the server work").
+const TECHNICAL_STOP_OBJECT =
+  /^(?:stop|pause|halt|cancel|abort)\s+(?:the\s+|that\s+|this\s+|old\s+|stale\s+|running\s+|local\s+|background\s+|dev\s+|preview\s+|app\s+|web\s+|api\s+|test\s+|ci\s+)*(?:dev\s+server|preview\s+server|web\s+server|server|daemon|container|docker|service|watcher|vite|webpack|emulator|simulator|port\s+\d+|cron|tunnel|proxy|listener|postgres|redis|nginx|ci\s+run|workflow\s+run|old\s+run|build\s+job)(?=\s*(?:$|[.,!?;—–-]|\b(?:and|then|first|now|please|on\s+port|at\s+port|for\s+now)\b))/iu;
+
+// Narrow non-stop habit corrections and explicit immediate-resume directives.
+const STOP_HABIT_OR_IMMEDIATE_RESUME =
+  /^(?:stop\s+(?:asking(?:\s+(?:for\s+approval|me|permission))?|using\s+\S+|waiting\s+for\s+(?:ci|checks?|approval|permission)|stalling|hesitating)(?:\b|$)|(?:stop|pause|halt|cancel|abort)\b[^.!?\n]{0,60}\band\s+(?:then\s+)?(?:just\s+)?(?:keep\s+going|finish\s+(?:the\s+|it\b|up\b|this\b)|complete\s+(?:the\s+|it\b|this\b)|get\s+it\s+done|re-?run\s+(?:it|the\s+\w+)|restart\s+(?:it|the\s+\w+)|go\s+ahead\s+and\s+(?:finish|complete|run|merge|ship))\b)/iu;
 
 const PERSON_CONTINUE_IMPERATIVE =
   /\b(?:continue|keep\s+going|proceed|resume|finish|complete|implement|build|fix|ship|merge|go\s+ahead|carry\s+on|do\s+it|get\s+it\s+done)\b/iu;
@@ -68,7 +75,7 @@ const EXPLICIT_UNFINISHED_DELIVERABLE =
   /(?<!\b(?:nothing|none|no\s+(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?))\s+)\b(?:remains?\s+(?:unfinished|incomplete)|is\s+(?:still\s+)?unfinished|isn't\s+(?:ready|finished|done|complete)\s+yet|is\s+not\s+(?:ready|finished|done|complete)\s+yet|still\s+unfinished)\b/iu;
 
 const EXTERNAL_OWNERSHIP_OR_WAIT =
-  /\b(?:another\s+(?:thread|worker|agent|lane|session)\s+(?:owns?|handles?|is\s+(?:handling|working\s+on|running))|owned\s+by\s+another|handled\s+by\s+another|delegated\s+to\s+another|assigned\s+to\s+another|persi\s+will\s+wake|will\s+wake\s+(?:me|this\s+thread)|waiting\s+(?:on|for)\s+(?:ci|checks?|review|merge|the\s+pr|another\s+(?:thread|worker|agent))|(?:ci|checks?|tests?|build|pipeline|deploy(?:ment)?|review|verification)\s+(?:is|are)\s+(?:still\s+)?(?:running|in\s+progress|pending|queued|building))\b/iu;
+  /\b(?:another\s+(?:thread|worker|agent|lane|session)\s+(?:owns?|handles?|is\s+(?:handling|working\s+on|running))|owned\s+by\s+another|handled\s+by\s+another|delegated\s+to\s+another|assigned\s+to\s+another|persi\s+will\s+wake|will\s+wake\s+(?:me|this\s+thread)|waiting\s+(?:on|for)\s+(?:ci|checks?|review|merge|the\s+pr|another\s+(?:thread|worker|agent))|(?:ci|checks?|pipeline)\s+(?:is|are)\s+(?:still\s+)?(?:running|in\s+progress|pending|queued))\b/iu;
 
 const PUBLICATION_HOLD_PATTERN =
   /\b(?:publication\s+is\s+on\s+hold|remains?\s+unpublished|hold\s+publication|do\s+not\s+publish|don't\s+publish|unpublished)\b/iu;
@@ -196,7 +203,8 @@ export function isUserStopOrPauseRequest(
   if (stripped.length === 0) return false;
   if (USER_STOP_PHRASE.test(stripped)) return true;
   if (!USER_STOP_LEADING_VERB.test(stripped)) return false;
-  if (TECHNICAL_STOP_OBJECT.test(stripped) || STOP_FOLLOWED_BY_CONTINUE.test(stripped)) {
+  if (STOP_DEFER_OR_CHECK_WITH_PERSON.test(stripped)) return true;
+  if (TECHNICAL_STOP_OBJECT.test(stripped) || STOP_HABIT_OR_IMMEDIATE_RESUME.test(stripped)) {
     return false;
   }
   return true;
@@ -308,48 +316,63 @@ export function hasUnresolvedPersonStopButton(
     runOrdinalById.set(String(run.id), run.ordinal);
     runOrdinalByUserMessageId.set(String(run.userMessageId), run.ordinal);
   }
-  let latestStop:
-    | {
-        readonly ts: number | null;
-        readonly ordinal: number;
-        readonly cause: string | null | undefined;
-      }
-    | undefined;
+  type StopMarker = { readonly ts: number | null; readonly ordinal: number };
+  const keepNewer = (current: StopMarker | undefined, candidate: StopMarker): StopMarker => {
+    if (current === undefined) return candidate;
+    const newer =
+      candidate.ts !== null && current.ts !== null && candidate.ts !== current.ts
+        ? candidate.ts > current.ts
+        : candidate.ordinal > current.ordinal;
+    return newer ? candidate : current;
+  };
+  let latestPersonStop: StopMarker | undefined;
+  let latestDelegatedCancel: StopMarker | undefined;
   for (const item of turnItems) {
     if (item.type !== "run_interrupt_request") continue;
     if (!isPersonStopRequest({ cause: item.cause ?? undefined, message: item.message ?? "" }))
       continue;
-    const ts = timestampMs(item.completedAt ?? item.updatedAt ?? item.startedAt);
-    const ordinal = item.runId != null ? (runOrdinalById.get(String(item.runId)) ?? -1) : -1;
-    if (latestStop === undefined) {
-      latestStop = { ts, ordinal, cause: item.cause };
-      continue;
-    }
-    const newer =
-      ts !== null && latestStop.ts !== null && ts !== latestStop.ts
-        ? ts > latestStop.ts
-        : ordinal > latestStop.ordinal;
-    if (newer) {
-      latestStop = { ts, ordinal, cause: item.cause };
+    const marker: StopMarker = {
+      ts: timestampMs(item.completedAt ?? item.updatedAt ?? item.startedAt),
+      ordinal: item.runId != null ? (runOrdinalById.get(String(item.runId)) ?? -1) : -1,
+    };
+    if (item.cause === "delegated_cancel") {
+      latestDelegatedCancel = keepNewer(latestDelegatedCancel, marker);
+    } else {
+      latestPersonStop = keepNewer(latestPersonStop, marker);
     }
   }
-  if (latestStop === undefined) return false;
-  const latestResumer =
-    latestStop.cause === "delegated_cancel"
-      ? latestMatchingMessage(runs, messages, (message) =>
-          resetsUnfinishedWorkCap(message, turnItems, coordinatorThreadId),
-        )
-      : latestGenuinePersonMessage(runs, messages, turnItems);
-  if (latestResumer === undefined) return true;
-  const resumerTs = timestampMs(latestResumer.createdAt);
-  if (latestStop.ts !== null && resumerTs !== null) {
-    return latestStop.ts >= resumerTs;
+  const isClearedBy = (stop: StopMarker, resumer: MessageProvenanceSlice | undefined): boolean => {
+    if (resumer === undefined) return false;
+    const resumerOrdinal =
+      resumer.runId != null
+        ? (runOrdinalById.get(String(resumer.runId)) ?? -1)
+        : (runOrdinalByUserMessageId.get(String(resumer.id)) ?? -1);
+    // Releasing a held queue starts a later run after the stopped run even when
+    // the queued message keeps its pre-Stop createdAt timestamp.
+    if (stop.ordinal >= 0 && resumerOrdinal > stop.ordinal) {
+      return true;
+    }
+    const resumerTs = timestampMs(resumer.createdAt);
+    if (stop.ts !== null && resumerTs !== null) {
+      return resumerTs > stop.ts;
+    }
+    return resumerOrdinal > stop.ordinal;
+  };
+  if (latestPersonStop !== undefined) {
+    const latestPerson = latestGenuinePersonMessage(runs, messages, turnItems);
+    if (!isClearedBy(latestPersonStop, latestPerson)) {
+      return true;
+    }
   }
-  const resumerOrdinal =
-    latestResumer.runId != null
-      ? (runOrdinalById.get(String(latestResumer.runId)) ?? -1)
-      : (runOrdinalByUserMessageId.get(String(latestResumer.id)) ?? -1);
-  return latestStop.ordinal >= resumerOrdinal;
+  if (latestDelegatedCancel !== undefined) {
+    const latestCoordinatorOrPerson = latestMatchingMessage(runs, messages, (message) =>
+      resetsUnfinishedWorkCap(message, turnItems, coordinatorThreadId),
+    );
+    if (!isClearedBy(latestDelegatedCancel, latestCoordinatorOrPerson)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function unfinishedWorkWakeAlreadySentForRun(
@@ -702,11 +725,14 @@ export function detectUnfinishedWorkAdmission(
   if (cleaned.length === 0) {
     return { matched: false, preservesPublicationHold: false };
   }
-  if (reportWaitReason(cleaned) !== null || EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned)) {
+  const explicitPrematureStop = EXPLICIT_PREMATURE_STOP.test(cleaned);
+  if (
+    !explicitPrematureStop &&
+    (reportWaitReason(cleaned) !== null || EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned))
+  ) {
     return { matched: false, preservesPublicationHold: false };
   }
-  const matched =
-    EXPLICIT_PREMATURE_STOP.test(cleaned) || EXPLICIT_UNFINISHED_DELIVERABLE.test(cleaned);
+  const matched = explicitPrematureStop || EXPLICIT_UNFINISHED_DELIVERABLE.test(cleaned);
   return {
     matched,
     preservesPublicationHold: matched && PUBLICATION_HOLD_PATTERN.test(cleaned),

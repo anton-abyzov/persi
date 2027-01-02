@@ -459,7 +459,7 @@ describe("fullAccessAskRefusal", () => {
     expect(ask("Should I merge the PR and ship the thread list fix now?")?.category).toBe(
       "process_step_approval",
     );
-    expect(ask("Ready to ship it?")?.category).toBe("process_step_approval");
+    expect(ask("PR #2282 is green. Ready to ship it?")?.category).toBe("process_step_approval");
     expect(
       ask("May I merge this green PR?", [{ label: "Squash and merge" }, { label: "Not yet" }], {
         header: "Merge",
@@ -480,6 +480,117 @@ describe("fullAccessAskRefusal", () => {
     expect(ask(windowQuestion, undefined, { interactionMode: "plan" })).toBeNull();
     for (const mode of ["approval-required", "auto-accept-edits", "auto"] as const) {
       expect(ask(windowQuestion, undefined, { runtimeMode: mode }), mode).toBeNull();
+    }
+  });
+
+  it("keeps publishing/external cards and real choices open while refusing split/decline routine approvals (Round 3 table)", () => {
+    const mustAskCards: ReadonlyArray<
+      readonly [string, string, ReadonlyArray<{ label: string }>, string?]
+    > = [
+      [
+        "release announcement Ship it?",
+        "The release announcement is final. Ship it?",
+        [{ label: "Ship it" }, { label: "Not yet" }],
+      ],
+      [
+        "launch reel Ship it?",
+        "The launch reel is rendered. Ship it?",
+        [{ label: "Ship it" }, { label: "Not yet" }],
+      ],
+      [
+        "App Store build Ship it?",
+        "The App Store build is uploaded. Ship it?",
+        [{ label: "Ship it" }, { label: "Hold" }],
+      ],
+      [
+        "App Store submission before closing increment",
+        "Submitting the app to the App Store needs your OK before I close increment 2143.",
+        [{ label: "Submit" }, { label: "Not yet" }],
+      ],
+      [
+        "Publishing v2.1 before closing increment",
+        "Publishing v2.1 needs your approval before I close increment 2143.",
+        [{ label: "Publish" }, { label: "Not yet" }],
+      ],
+      [
+        "Deploying to production before closing increment",
+        "Deploying to production needs your OK before I close increment 2143.",
+        [{ label: "Deploy" }, { label: "Not yet" }],
+      ],
+      [
+        "Replying to person before closing increment",
+        "Replying to Maria needs your OK before I close increment 2143.",
+        [{ label: "Send reply" }, { label: "Not yet" }],
+      ],
+      [
+        "bare Ship it without code target",
+        "Ready to ship it?",
+        [{ label: "Ship it" }, { label: "Not yet" }],
+      ],
+      [
+        "real choice starting with Hold",
+        "How should we ship this change: to everyone, or hold for beta users first?",
+        [{ label: "Ship to everyone" }, { label: "Hold for beta users first" }],
+      ],
+      [
+        "discarding local commits",
+        "Should I discard the local commits and re-run the build?",
+        [{ label: "Discard and re-run" }, { label: "Keep local commits" }],
+      ],
+    ];
+    for (const [label, question, options, header] of mustAskCards) {
+      expect(ask(question, options, header ? { header } : undefined), label).toBeNull();
+    }
+
+    const mustRefuseRoutine: ReadonlyArray<
+      readonly [string, string, ReadonlyArray<{ label: string }>, string?]
+    > = [
+      [
+        "two-sentence merge approval",
+        "The next step is to merge PR #2282. Should I proceed?",
+        [{ label: "Merge PR #2282" }, { label: "Not yet" }],
+      ],
+      [
+        "header merge approval",
+        "Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+        "Merge PR #2282",
+      ],
+      [
+        "Merge later decline",
+        "May I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Merge later" }],
+      ],
+      [
+        "Leave the PR open decline",
+        "May I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Leave the PR open" }],
+      ],
+      [
+        "Keep the PR open decline",
+        "May I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Keep the PR open" }],
+      ],
+      [
+        "Do nothing decline",
+        "May I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Do nothing" }],
+      ],
+      [
+        "curly apostrophe Don’t merge decline",
+        "May I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Don’t merge" }],
+      ],
+      [
+        "commit and post to PR",
+        "Should I commit the changes and post to the PR?",
+        [{ label: "Commit and post" }, { label: "Not yet" }],
+      ],
+    ];
+    for (const [label, question, options, header] of mustRefuseRoutine) {
+      expect(ask(question, options, header ? { header } : undefined)?.category, label).toBe(
+        "process_step_approval",
+      );
     }
   });
 });

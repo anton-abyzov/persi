@@ -625,6 +625,37 @@ it.effect(
           DateTime.formatIso(shellAfterTelegram!.latestUserAuthoredMessageAt!),
           DateTime.formatIso(telegramAt),
         );
+        const importedAt = DateTime.add(finishedAt, { seconds: 30 });
+        yield* sink.write({
+          commandId: CommandId.make("record:imported-msg:worker-A"),
+          events: [
+            {
+              id: EventId.make("msg:imported:worker-A"),
+              type: "message.updated",
+              threadId: worker,
+              occurredAt: importedAt,
+              payload: {
+                id: MessageId.make("imported-user-msg-1"),
+                threadId: worker,
+                runId: null,
+                nodeId: null,
+                role: "user",
+                text: "Imported person reply",
+                attachments: [],
+                streaming: false,
+                createdBy: "user",
+                creationSource: "server",
+                createdAt: importedAt,
+                updatedAt: importedAt,
+              },
+            },
+          ],
+        });
+        const shellAfterImported = yield* projections.getThreadShell(worker);
+        assert.equal(
+          DateTime.formatIso(shellAfterImported!.latestUserAuthoredMessageAt!),
+          DateTime.formatIso(importedAt),
+        );
       }),
     ).pipe(Effect.provide(layerTest)),
   10000,

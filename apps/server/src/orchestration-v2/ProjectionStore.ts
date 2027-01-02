@@ -9,6 +9,8 @@ import { summarizeLifecycleReceipt } from "@specweave-studio/shared/threadLifecy
 import {
   answeredRuntimeRequestCopy,
   supersededMessageUserInputRequest,
+  UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX,
+  USAGE_LIMIT_CONTINUATION_MESSAGE_PREFIXES,
 } from "@specweave-studio/shared/projectAttention";
 import {
   limitFallbackPairing,
@@ -113,7 +115,7 @@ import {
   pendingRequestPrompt,
   pendingRequestUnreadablePage,
 } from "./pendingQuestionPrompt.ts";
-import { reportGoesToParentAgent, sentFromPersonsPhone } from "./openDecisionNote.ts";
+import { reportGoesToParentAgent } from "./openDecisionNote.ts";
 import {
   REPORT_BLOCKER_CARRY_SINCE,
   reportedBlockerState,
@@ -2059,13 +2061,15 @@ export function threadShellFromProjection(
     latestVisibleMessage: null,
     latestUserMessageAt: latestUserMessage?.updatedAt ?? null,
     latestUserAuthoredMessageAt:
-      userMessages.find(
-        (message) =>
-          message.createdBy === "user" &&
-          (message.creationSource !== "server" ||
-            sentFromPersonsPhone(String(message.id)) ||
-            String(message.id).startsWith("async-answer:")),
-      )?.updatedAt ?? null,
+      userMessages.find((message) => {
+        if (message.createdBy !== "user") return false;
+        const id = String(message.id);
+        return (
+          !id.startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) &&
+          !id.startsWith("route-escalate:") &&
+          !USAGE_LIMIT_CONTINUATION_MESSAGE_PREFIXES.some((prefix) => id.startsWith(prefix))
+        );
+      })?.updatedAt ?? null,
     hasActionableProposedPlan: projection.plans.some(
       (plan) => plan.kind === "proposed_plan" && plan.status === "active",
     ),
@@ -7361,11 +7365,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                  AND (
-                    COALESCE(json_extract(message.payload_json, '$.creationSource'), '') != 'server'
-                    OR message.message_id LIKE 'telegram-message:%'
-                    OR message.message_id LIKE 'async-answer:%'
-                  )
+                  AND message.message_id NOT LIKE 'limit-resume:%'
+                  AND message.message_id NOT LIKE 'limit-fallback:%'
+                  AND message.message_id NOT LIKE 'limit-reset:%'
+                  AND message.message_id NOT LIKE 'limit-credits:%'
+                  AND message.message_id NOT LIKE 'limit-billing:%'
+                  AND message.message_id NOT LIKE 'limit-api:%'
+                  AND message.message_id NOT LIKE 'limit-return:%'
+                  AND message.message_id NOT LIKE 'route-escalate:%'
+                  AND message.message_id NOT LIKE 'message:unfinished-continue:%'
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_authored_message_at,
@@ -7736,11 +7744,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                  AND (
-                    COALESCE(json_extract(message.payload_json, '$.creationSource'), '') != 'server'
-                    OR message.message_id LIKE 'telegram-message:%'
-                    OR message.message_id LIKE 'async-answer:%'
-                  )
+                  AND message.message_id NOT LIKE 'limit-resume:%'
+                  AND message.message_id NOT LIKE 'limit-fallback:%'
+                  AND message.message_id NOT LIKE 'limit-reset:%'
+                  AND message.message_id NOT LIKE 'limit-credits:%'
+                  AND message.message_id NOT LIKE 'limit-billing:%'
+                  AND message.message_id NOT LIKE 'limit-api:%'
+                  AND message.message_id NOT LIKE 'limit-return:%'
+                  AND message.message_id NOT LIKE 'route-escalate:%'
+                  AND message.message_id NOT LIKE 'message:unfinished-continue:%'
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_authored_message_at,

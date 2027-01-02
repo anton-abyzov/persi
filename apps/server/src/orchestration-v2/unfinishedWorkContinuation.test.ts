@@ -1098,4 +1098,192 @@ describe("unfinishedWorkContinuation", () => {
     expect(activeTaskChildOwnership.siblingOwnsIncrement).toBe(false);
     expect(activeTaskChildOwnership.siblingClaimedTaskIds.has("T-03")).toBe(true);
   });
+
+  it("preserves Stop as the default across all Round 1-3 stop phrases, technical targets, queue releases, and admissions", () => {
+    const mustStopPhrases = [
+      "Stop",
+      "Stop.",
+      "Stop this",
+      "Stop it",
+      "Stop everything",
+      "Stop all work",
+      "Stop what you're doing",
+      "Stop after T-01",
+      "Pause the increment",
+      "Cancel it",
+      "Abort everything",
+      "Stop, don't continue",
+      "Stop. Check with me first.",
+      "Stop here and verify with me before you go on",
+      "Stop, build is broken",
+      "Stop, continue tomorrow",
+      "Pause, resume on Monday",
+      "Stop, proceed only when I say so",
+      "Stop the database migration",
+      "Stop the service rewrite",
+      "Stop the server work, I'll take over",
+      "Just stop",
+      "Wait, stop",
+      "Yes, stop",
+      "Actually, stop",
+      "Can you please stop",
+      "Stop the dev server and wait for me",
+    ];
+    for (const phrase of mustStopPhrases) {
+      expect(
+        isUserStopOrPauseRequest({
+          id: MessageId.make("msg-stop-table"),
+          createdBy: "user",
+          creationSource: "web",
+          text: phrase,
+        }),
+        `expected Stop for: ${phrase}`,
+      ).toBe(true);
+    }
+
+    const nonStopPhrases = [
+      "Stop the dev server and then finish the tests",
+      "Stop the preview server",
+      "Cancel the old CI run and re-run it",
+      "Stop asking and finish it",
+      "Stop asking for approval",
+      "Stop using mocks",
+      "Stop waiting for CI",
+      "Continue",
+    ];
+    for (const phrase of nonStopPhrases) {
+      expect(
+        isUserStopOrPauseRequest({
+          id: MessageId.make("msg-nonstop-table"),
+          createdBy: "user",
+          creationSource: "web",
+          text: phrase,
+        }),
+        `expected non-Stop for: ${phrase}`,
+      ).toBe(false);
+    }
+
+    // Round 3 Medium #3: real admissions are not hidden by local preview/build/verification wording.
+    expect(
+      detectUnfinishedWorkAdmission(
+        "I stopped prematurely. The full video isn't ready yet. The preview build is running on port 3000.",
+      ).matched,
+    ).toBe(true);
+    expect(
+      detectUnfinishedWorkAdmission("T-03 is still unfinished. Verification is pending.").matched,
+    ).toBe(true);
+    expect(
+      detectUnfinishedWorkAdmission("The PR is not ready yet; CI is still running.").matched,
+    ).toBe(false);
+    expect(
+      detectUnfinishedWorkAdmission("The PR is not ready yet; checks are pending.").matched,
+    ).toBe(false);
+
+    // Round 3 Medium #4: releasing a queued person message (pre-Stop createdAt) onto a later run clears Stop.
+    const releasedDecision = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-queued" },
+      ],
+      messages: [
+        {
+          id: MessageId.make("msg-1"),
+          runId: "run-1",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2027-01-01T10:00:00.000Z",
+          text: "Implement increment 2143",
+        },
+        {
+          id: MessageId.make("msg-queued"),
+          runId: "run-2",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2027-01-01T10:01:00.000Z",
+          text: "Continue with T-02 after that",
+        },
+      ],
+      allTurnItems: [
+        {
+          type: "run_interrupt_request",
+          runId: "run-1",
+          cause: "user_stop",
+          completedAt: "2027-01-01T10:02:00.000Z",
+          message: "Stopped by user",
+        },
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: [{ type: "command_execution" }],
+      defersToParent: false,
+      increment: activeIncrement(),
+      completedAssistantText: "Completed T-01.",
+    });
+    expect(releasedDecision?.kind).toBe("increment");
+
+    // Round 3 Low #1: a later coordinator delegated_cancel + reassignment cannot erase an earlier person Stop.
+    const personStopPreserved = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "interrupted", userMessageId: "msg-coord-1" },
+        { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-coord-2" },
+      ],
+      messages: [
+        {
+          id: MessageId.make("msg-1"),
+          runId: "run-1",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2027-01-01T10:00:00.000Z",
+          text: "Implement increment 2143",
+        },
+        {
+          id: MessageId.make("msg-coord-1"),
+          runId: "run-2",
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: ThreadId.make("project-coordinator:p1"),
+          createdAt: "2027-01-01T10:05:00.000Z",
+          text: "Coordinator task 1",
+        },
+        {
+          id: MessageId.make("msg-coord-2"),
+          runId: "run-3",
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: ThreadId.make("project-coordinator:p1"),
+          createdAt: "2027-01-01T10:10:00.000Z",
+          text: "Coordinator reassignment",
+        },
+      ],
+      allTurnItems: [
+        {
+          type: "run_interrupt_request",
+          runId: "run-1",
+          cause: "user_stop",
+          completedAt: "2027-01-01T10:02:00.000Z",
+          message: "Stopped by user",
+        },
+        {
+          type: "run_interrupt_request",
+          runId: "run-2",
+          cause: "delegated_cancel",
+          completedAt: "2027-01-01T10:06:00.000Z",
+          message: "Cancelled by coordinator",
+        },
+      ],
+      subagents: [],
+      completedRunId: "run-3",
+      completedRunTurnItems: [{ type: "command_execution" }],
+      defersToParent: false,
+      coordinatorThreadId: "project-coordinator:p1",
+      increment: activeIncrement(),
+      completedAssistantText: "Completed T-01.",
+    });
+    expect(personStopPreserved).toBeNull();
+  });
 });
