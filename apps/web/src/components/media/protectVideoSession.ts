@@ -21,11 +21,11 @@ export function protectVideoSession(key: string, proceed: () => void) {
 
 /**
  * Opens the shell's editor in front of the viewer that is open, which stays
- * there to go back to. An edit in progress is saved first and makes way.
+ * there to go back to. Another editor is saved first and makes way.
  */
 function showInEditor(show: () => void) {
   const { active, slot, leave } = useViewerOverlayStore.getState();
-  if (!active || !slot?.querySelector?.("[data-unsaved-video]")) {
+  if (!active || !slot?.querySelector?.("[data-video-editor]")) {
     show();
     return;
   }

@@ -212,7 +212,7 @@ export function ArtifactViewer(props: {
         <EditVideoButton
           name={artifact.name}
           asset={{ environmentId: props.threadRef.environmentId, resource }}
-          reference={mediaFileReference(path, props.cwd)}
+          reference={mediaFileReference(hostArtifactPath(path, props.cwd), props.cwd)}
         />
       ) : null}
       {count > 1 ? (

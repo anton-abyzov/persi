@@ -508,7 +508,7 @@ export function CoordinatorAttachmentStrip(props: {
               sizeBytes={filePreview.sizeBytes}
               file={filePreview.file}
               editKeys={draftEditKeys(
-                filePreview.id,
+                filePreview,
                 fileUpload?.status === "ready" ? fileUpload : undefined,
               )}
               origin="Draft"

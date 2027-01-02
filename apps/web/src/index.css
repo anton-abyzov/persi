@@ -1208,6 +1208,11 @@ code {
   .viewer-overlay-crumbs {
     flex: 1 1 auto;
   }
+
+  /* Without it, a video's buttons and Close fit on one row below the title. */
+  .viewer-overlay-head-rule {
+    display: none;
+  }
 }
 
 .report-reader-badge {

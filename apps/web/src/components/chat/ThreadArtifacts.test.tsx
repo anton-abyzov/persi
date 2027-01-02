@@ -234,6 +234,7 @@ vi.mock("../files/AudioPreview", () => ({
 }));
 
 import { useViewerOverlayStore } from "~/viewerOverlayStore";
+import { EditVideoButton } from "../media/EditVideoButton";
 import { useResumedVideoEdit } from "../media/videoEdits";
 import { ArtifactCards, MessageFileViewer, ThreadArtifactsMenu } from "./ThreadArtifacts";
 
@@ -429,9 +430,7 @@ it("plays a host video through a server URL and steps through the thread's artif
   ).toBeDefined();
   // The editor is handed the file itself, which it signs again for as long as it is open.
   await act(async () =>
-    renderer!.root
-      .find((node) => node.type === "button" && node.children.includes("Edit video"))
-      .props.onClick(),
+    renderer!.root.findByType(EditVideoButton).findByType("button").props.onClick(),
   );
   expect(useResumedVideoEdit.getState().picked).toMatchObject({
     threadRef,

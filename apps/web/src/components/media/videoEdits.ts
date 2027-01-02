@@ -155,16 +155,24 @@ export function setVideoEditDatabase(factory: IDBFactory | undefined) {
 }
 export const canKeepVideoEdits = () => currentStorage() !== null;
 
-/** An attachment by its id alone, so it is the same video in the composer and once sent. */
+/** An attachment by its id alone, whatever its address. */
 export const attachmentEditKey = (environmentId: string, attachmentId: string) =>
   JSON.stringify([environmentId, "attachment", attachmentId]);
 
-/** An unsent video by its place in the draft and, once uploaded, by the attachment it becomes. */
+/** Starts a key that two files can share, so it never makes two edits one. */
+const UNSENT = "unsent:";
+
+/** Sending gives a file a new id but keeps these, so the edit made before can go with it. */
+export const unsentEditKey = (file: { readonly name: string; readonly sizeBytes: number }) =>
+  UNSENT + JSON.stringify([file.name, file.sizeBytes]);
+
+/** An unsent video by its place in the draft, by itself and, once uploaded, by that upload. */
 export const draftEditKeys = (
-  id: string,
+  file: { readonly id: string; readonly name: string; readonly sizeBytes: number },
   uploaded?: { readonly environmentId: string; readonly attachmentId: string },
 ): ReadonlyArray<string> => [
-  "draft:" + id,
+  "draft:" + file.id,
+  unsentEditKey(file),
   ...(uploaded ? [attachmentEditKey(uploaded.environmentId, uploaded.attachmentId)] : []),
 ];
 
@@ -337,8 +345,8 @@ export interface VideoEditHandle {
 
 const liveEditors = new Map<string, ReadonlyArray<string>>();
 const lockName = (writer: string) => "persi:video-edit:" + writer;
-const sameVideo = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
-  a.some((source) => b.includes(source));
+export const sameVideo = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+  a.some((source) => !source.startsWith(UNSENT) && b.includes(source));
 export const isVideoEditOpen = (edit: VideoEdit) =>
   [...liveEditors.values()].some((sources) => sameVideo(sources, edit.sources));
 
@@ -356,23 +364,38 @@ function announce(writer: string, sources: ReadonlyArray<string>) {
   };
 }
 
-/** Opens the edit of a video, bringing together every one saved for it. */
-export async function openVideoEdit(sources: ReadonlyArray<string>): Promise<VideoEditHandle> {
+/**
+ * Opens the edit of a video, bringing together every one saved for it. A sent
+ * video with none of its own takes over the one made before it was sent.
+ */
+export async function openVideoEdit(
+  sources: ReadonlyArray<string>,
+  unsentKey?: string,
+): Promise<VideoEditHandle> {
   const target = currentStorage();
   const writer = randomUUID();
   const retire = target ? announce(writer, sources) : () => {};
   let restored: VideoEdit | null = null;
   const files = new Map<string, Blob>();
   const join = (all: ReadonlyArray<VideoEdit>, stored?: ReadonlySet<string>) => {
-    const found = all
-      .filter((edit) => sameVideo(edit.sources, sources))
-      .toSorted((a, b) => a.updatedAt - b.updatedAt);
+    const byAge = all.toSorted((a, b) => a.updatedAt - b.updatedAt);
+    const editsOf = (video: ReadonlyArray<string>) =>
+      byAge.filter((edit) => sameVideo(edit.sources, video));
+    let found = editsOf(sources);
+    const unsent =
+      found.length || !unsentKey
+        ? undefined
+        : byAge.findLast((edit) => edit.sources.includes(unsentKey));
+    if (unsent) found = editsOf(unsent.sources);
     if (!found.length) return {};
     const onDisk = stored ?? new Set(found.flatMap(filesOf));
     const joined = found.reduce((older, newer) => mergeVideoEdits(older, newer, onDisk));
     restored = {
       ...joined,
-      sources: [...new Set([...joined.sources, ...sources])],
+      // Taken over once: the same file sent again starts an edit of its own.
+      sources: [...new Set([...joined.sources, ...sources])].filter(
+        (key) => !unsent || key !== unsentKey,
+      ),
       writer,
       open: true,
       updatedAt: Date.now(),

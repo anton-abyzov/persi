@@ -249,25 +249,31 @@ it("holds the page while a write or an export is under way", async () => {
   expect(await app.whyVideoEditStays(element)).toBe("exporting");
 });
 
-it("knows an attachment as the same video in the composer and once sent", async () => {
+it("gives the edit of an unsent video to the message it is sent with", async () => {
   const app = await startApp();
-  const sent = app.videoEditSources({
-    ...item,
-    actionsSource: {
-      kind: "video",
-      name: "clip.mp4",
-      src: null,
-      asset: {
-        environmentId: "env" as never,
-        resource: { _tag: "attachment", attachmentId: "a1" as never, fileName: "clip.mp4" },
-      },
-    } as never,
-  });
-  const draft = await app.openVideoEdit(["draft:1", app.attachmentEditKey("env", "a1")]);
-  draft.save(content({ brief: "clip" }), new Map());
-  await draft.close();
-  expect((await app.openVideoEdit(["draft:2"])).restored).toBeNull();
-  expect((await app.openVideoEdit(sent)).restored?.brief).toBe("clip");
+  const file = { name: "clip.mp4", sizeBytes: 4 };
+  // Two different files can share a name and a size, so their edits stay apart.
+  for (const id of ["a", "b"]) {
+    const upload = { environmentId: "env", attachmentId: "pending-" + id };
+    const draft = await app.openVideoEdit(app.draftEditKeys({ ...file, id }, upload));
+    expect(draft.restored).toBeNull();
+    draft.save(content({ brief: id }), new Map());
+    await draft.close();
+  }
+  const open = async (attachmentId: string, named = file) => {
+    const sources = [app.attachmentEditKey("env", attachmentId)];
+    const edit = await app.openVideoEdit(sources, app.unsentEditKey(named));
+    await edit.close();
+    return edit.restored?.brief;
+  };
+  expect(await open("other", { ...file, sizeBytes: 5 })).toBeUndefined();
+  // After a reload a draft is known by its upload alone.
+  expect(await open("pending-b")).toBe("b");
+  // Sending gives a file a new id. Each takes over one edit, the latest first.
+  expect(await open("sent-1")).toBe("b");
+  expect(await open("sent-1")).toBe("b");
+  expect(await open("sent-2")).toBe("a");
+  expect(await open("sent-3")).toBeUndefined();
 });
 
 it("removes an edit and its files only when it is deleted", async () => {

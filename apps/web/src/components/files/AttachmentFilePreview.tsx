@@ -20,7 +20,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import type { ExpandedImageItem } from "~/components/chat/ExpandedImagePreview";
 import ChatMarkdown from "~/components/ChatMarkdown";
-import { editableVideo, editVideo, hasVideoEditor } from "~/components/media/protectVideoSession";
+import { editVideo, hasVideoEditor } from "~/components/media/protectVideoSession";
+import { unsentEditKey } from "~/components/media/videoEdits";
 import { MorphIcon } from "~/components/MorphIcon";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
@@ -247,22 +248,26 @@ export function AttachmentFilePreview(props: {
     })();
   };
 
-  const { asset, editKeys, file, name } = props;
+  const { asset, editKeys, file, name, sizeBytes } = props;
+  const source: Partial<ExpandedImageItem> | null = file
+    ? editKeys
+      ? { file, editKeys }
+      : null
+    : asset && resource
+      ? {
+          actionsSource: {
+            kind: "video",
+            name,
+            src: null,
+            asset: { environmentId: asset.environmentId, resource },
+          },
+          unsentKey: unsentEditKey({ name, sizeBytes }),
+        }
+      : null;
   const video: ExpandedImageItem | null =
-    kind !== "video" || !url || failure !== null
-      ? null
-      : file
-        ? editKeys && hasVideoEditor()
-          ? { src: null, file, editKeys, name, type: "video", autoPlay: false }
-          : null
-        : asset && resource
-          ? editableVideo({
-              kind: "video",
-              name,
-              src: null,
-              asset: { environmentId: asset.environmentId, resource },
-            })
-          : null;
+    kind === "video" && url && failure === null && source && hasVideoEditor()
+      ? { src: null, name, type: "video", autoPlay: false, ...source }
+      : null;
 
   const body = failure ? (
     <FileSurfaceFailure

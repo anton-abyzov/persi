@@ -4,6 +4,7 @@ import { act, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vite-plus/test";
+import type { ChatFileAttachment } from "~/types";
 import { useViewerOverlay, useViewerOverlayStore } from "~/viewerOverlayStore";
 import { ViewerOverlayHost } from "../ViewerOverlayHost";
 import { ToastProvider } from "../ui/toast";
@@ -18,7 +19,11 @@ import {
   setVideoEditDatabase,
 } from "../media/videoEdits";
 import { fakeVideoEditDisk } from "../media/videoEditStorage.testing";
-import { buildExpandedImagePreview, type ExpandedImageItem } from "./ExpandedImagePreview";
+import {
+  buildAttachmentVideoPreview,
+  buildExpandedImagePreview,
+  type ExpandedImageItem,
+} from "./ExpandedImagePreview";
 
 vi.mock("@tanstack/react-router", () => ({ useParams: () => ({}) }));
 const discard = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
@@ -503,29 +508,37 @@ it("edits a report's video in front of the report, and Back returns to it as it 
   expect(useViewerOverlayStore.getState().active).toBeNull();
 });
 
+it("closes an editor with nothing in it when another edit opens", async () => {
+  await edit("other.mp4");
+  await type("Come back to this");
+  await saved();
+  await click("Close");
+  const [other] = await savedVideoEdits();
+  await edit("intro.mp4");
+  await act(async () => resumeVideoEdit(other!));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(note()?.value).toBe("Come back to this");
+  });
+  expect(document.querySelectorAll('[aria-label="Video editor"]')).toHaveLength(1);
+  expect(useViewerOverlayStore.getState().behind).toBeNull();
+});
+
 it("finds the edit of an unsent video again once the message is sent", async () => {
-  const name = "clip.mp4";
-  const sent = { environmentId: "env" as EnvironmentId, attachmentId: "sent" };
+  const environmentId = "env" as EnvironmentId;
+  const video = { id: "draft", name: "clip.mp4", mimeType: "video/mp4", sizeBytes: 4 };
   const unsent: ExpandedImageItem = {
-    ...{ name, type: "video", src: null },
-    file: new File(["clip"], name, { type: "video/mp4" }),
-    editKeys: draftEditKeys("draft", sent),
+    ...{ name: video.name, type: "video", src: null },
+    file: new File(["clip"], video.name, { type: video.mimeType }),
+    editKeys: draftEditKeys(video, { environmentId, attachmentId: "pending" }),
   };
   await act(async () => editVideo(unsent));
   await inEditor();
   await type("Cut the start");
   await saved();
   await click("Close");
-  const asset = {
-    environmentId: sent.environmentId,
-    resource: { _tag: "attachment", attachmentId: sent.attachmentId },
-  } as const;
-  await act(async () =>
-    editVideo({
-      ...{ name, type: "video", src: null },
-      actionsSource: { name, kind: "video", src: null, asset },
-    }),
-  );
+  const sent = { ...video, type: "file", id: "thread-sent" } as ChatFileAttachment;
+  await act(async () => editVideo(buildAttachmentVideoPreview(environmentId, sent)!.images[0]!));
   await inEditor();
   expect(note()!.value).toBe("Cut the start");
 });

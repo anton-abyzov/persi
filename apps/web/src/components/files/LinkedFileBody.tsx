@@ -1,9 +1,6 @@
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@specweave-studio/contracts";
 import { mediaFileReference } from "@specweave-studio/client-runtime/media-reference";
-import {
-  draftWorkspaceFileResource,
-  isAbsoluteHostPath,
-} from "@specweave-studio/client-runtime/media-source";
+import { draftWorkspaceFileResource } from "@specweave-studio/client-runtime/media-source";
 import { filePreviewDelimiter } from "@specweave-studio/shared/delimitedPreview";
 import { filePreviewKind, type FilePreviewKind } from "@specweave-studio/shared/filePreview";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
@@ -17,7 +14,12 @@ import { AudioPreview } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { FilePreviewCard, HostDeckPreview } from "./DeckPreview";
-import { hostFilePreview, noPreviewReason, type HostFilePreview } from "./hostFilePreview";
+import {
+  hostArtifactPath,
+  hostFilePreview,
+  noPreviewReason,
+  type HostFilePreview,
+} from "./hostFilePreview";
 import { HostDocumentPreview, HostWorkbookPreview } from "./OfficeDocumentPreview";
 import { MarkdownDocumentView } from "../chat/ReportReader";
 import { ViewerImageStage } from "../chat/ViewerImageStage";
@@ -128,17 +130,10 @@ function previewResource(
   return draftWorkspaceFileResource(absolutePath, cwd);
 }
 
-/** Where a linked file is on its host: its own full path, or inside the folder it was named from. */
-export function linkedFilePath(file: ViewerFileTarget): string {
-  return isAbsoluteHostPath(file.path) || file.cwd === ""
-    ? file.path
-    : `${file.cwd.replace(/\/+$/, "")}/${file.path}`;
-}
-
 /** "Edit video" in the header of a linked file that is a video. */
 export function LinkedVideoEditButton({ file }: { readonly file: ViewerFileTarget }) {
   const { cwd, environmentId } = file;
-  const path = linkedFilePath(file);
+  const path = hostArtifactPath(file.path, cwd);
   const threadId = file.threadRef?.threadId ?? null;
   const resource = useMemo(
     () =>

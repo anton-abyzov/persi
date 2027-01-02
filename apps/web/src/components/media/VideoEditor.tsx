@@ -22,6 +22,7 @@ import {
   openVideoEdit,
   portableVideoItem,
   registerVideoEditor,
+  sameVideo,
   type SavedCut,
   savedVideoEdits,
   type SavedNote,
@@ -123,6 +124,7 @@ export default function VideoEditor(props: {
   const item = props.item ?? { src, name, type: "video" as const };
   // As text, so the same video named by a new object is still the same.
   const sources = JSON.stringify(savedEdit?.sources ?? videoEditSources(item));
+  const unsentKey = props.item?.unsentKey;
   const [opened, setOpened] = useState<OpenEdit | null>(() =>
     canKeepVideoEdits() ? null : { handle: unsavedVideoEdit(), urls: new Map() },
   );
@@ -134,7 +136,7 @@ export default function VideoEditor(props: {
     let gone = false;
     let edit: OpenEdit | null = null;
     quiet.current = false;
-    void openVideoEdit(JSON.parse(sources) as string[]).then((handle) => {
+    void openVideoEdit(JSON.parse(sources) as string[], unsentKey).then((handle) => {
       if (gone) {
         void handle.close();
         return;
@@ -186,7 +188,7 @@ export default function VideoEditor(props: {
           });
       });
     };
-  }, [sources, generation, name]);
+  }, [sources, unsentKey, generation, name]);
   if (!opened) return "Opening editor…";
   return (
     <VideoEditorSession
@@ -365,9 +367,7 @@ function VideoEditorSession({
   const listOthers = useCallback(
     () =>
       void savedVideoEdits().then((edits) =>
-        setOthers(
-          edits.filter((edit) => !edit.sources.some((source) => handle.sources.includes(source))),
-        ),
+        setOthers(edits.filter((edit) => !sameVideo(edit.sources, handle.sources))),
       ),
     [handle],
   );
@@ -614,6 +614,7 @@ function VideoEditorSession({
   return (
     <section
       ref={section}
+      data-video-editor=""
       data-unsaved-video={changed || exporting ? "" : undefined}
       data-viewer-escape="own"
       className="ve"

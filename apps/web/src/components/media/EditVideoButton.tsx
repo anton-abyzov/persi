@@ -1,3 +1,4 @@
+import { ScissorsIcon } from "lucide-react";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { useTx } from "../../i18n";
 import { Button } from "../ui/button";
@@ -14,7 +15,9 @@ export function EditVideoButton(
   if (video === null || url._tag !== "Success") return null;
   return (
     <Button type="button" size="xs" variant="outline" onClick={() => editVideo(video)}>
-      {tx("Edit video")}
+      <ScissorsIcon aria-hidden />
+      {/* A phone's header has room for the icon alone. */}
+      <span className="max-[30rem]:sr-only">{tx("Edit video")}</span>
     </Button>
   );
 }
