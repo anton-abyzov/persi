@@ -2063,6 +2063,7 @@ export function threadShellFromProjection(
     latestUserAuthoredMessageAt:
       userMessages.find((message) => {
         if (message.createdBy !== "user") return false;
+        if (message.scheduledTaskId != null || message.senderThreadId != null) return false;
         const id = String(message.id);
         return (
           !id.startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) &&
@@ -7368,6 +7369,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                  AND json_extract(message.payload_json, '$.senderThreadId') IS NULL
                   AND message.message_id NOT LIKE 'limit-resume:%'
                   AND message.message_id NOT LIKE 'limit-fallback:%'
                   AND message.message_id NOT LIKE 'limit-reset:%'
@@ -7750,6 +7753,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                  AND json_extract(message.payload_json, '$.senderThreadId') IS NULL
                   AND message.message_id NOT LIKE 'limit-resume:%'
                   AND message.message_id NOT LIKE 'limit-fallback:%'
                   AND message.message_id NOT LIKE 'limit-reset:%'

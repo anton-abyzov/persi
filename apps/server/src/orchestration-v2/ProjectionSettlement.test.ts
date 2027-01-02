@@ -11,6 +11,7 @@ import {
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@specweave-studio/contracts";
@@ -333,7 +334,51 @@ it.effect.each([
         },
       });
     const written = DateTime.subtract(now, { hours: 2 });
+    const routineAt = DateTime.subtract(now, { minutes: 30 });
+    const forwardedAt = DateTime.subtract(now, { minutes: 15 });
     yield* message("written", "user", "web", written);
+    yield* store.apply({
+      id: EventId.make("event:settlement:routine"),
+      type: "message.updated",
+      threadId,
+      occurredAt: routineAt,
+      payload: {
+        createdBy: "user",
+        creationSource: "server",
+        scheduledTaskId: ScheduledTaskId.make("task:hourly-check"),
+        id: MessageId.make("message:settlement:routine"),
+        threadId,
+        runId: null,
+        nodeId: null,
+        role: "user",
+        text: "Hourly check",
+        attachments: [],
+        streaming: false,
+        createdAt: routineAt,
+        updatedAt: routineAt,
+      },
+    });
+    yield* store.apply({
+      id: EventId.make("event:settlement:forwarded"),
+      type: "message.updated",
+      threadId,
+      occurredAt: forwardedAt,
+      payload: {
+        createdBy: "user",
+        creationSource: "mcp",
+        senderThreadId: ThreadId.make("thread:other-worker"),
+        id: MessageId.make("message:settlement:forwarded"),
+        threadId,
+        runId: null,
+        nodeId: null,
+        role: "user",
+        text: "Forwarded note",
+        attachments: [],
+        streaming: false,
+        createdAt: forwardedAt,
+        updatedAt: forwardedAt,
+      },
+    });
     yield* message("notification", "agent", "provider", now);
 
     const [candidate] = yield* store.getSettlementCandidates(threadId);

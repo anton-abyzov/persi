@@ -750,6 +750,11 @@ describe("fullAccessAskRefusal", () => {
         "Should I merge this fix that makes every profile public?",
         [{ label: "Yes" }, { label: "No" }],
       ],
+      [
+        "merge PR bypassing branch protection",
+        "Should I merge PR #4 bypassing branch protection?",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
     ];
     for (const [label, question, options, header] of mustAskCards) {
       expect(ask(question, options, header ? { header } : undefined), label).toBeNull();

@@ -1146,4 +1146,157 @@ describe("unfinishedWorkContinuation regressions", () => {
       ).toBeNull();
     }
   });
+
+  it("honors typed gerund/Cyrillic stops and requested-stop replies, preserves publication-only holds in user prompts, and lifts Stop on new work directives (review round 8)", () => {
+    // Typed stops including gerunds, "I said/want you to stop", and Cyrillic stops suppress continuation.
+    for (const stopPhrase of [
+      "Stop coding.",
+      "Stop using credits.",
+      "Stop posting.",
+      "Stop rendering",
+      "I said stop",
+      "Stop committing",
+      "Stop sending emails",
+      "Stop deleting my files",
+      "I want you to stop",
+      "Стоп",
+    ]) {
+      expect(isUserStopOrPauseRequest(personMessage("msg-r8-stop", stopPhrase)), stopPhrase).toBe(
+        true,
+      );
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", stopPhrase)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [],
+          completedAssistantText: "Stopped as you asked. T-02 is left.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected Stop to suppress continuation: ${stopPhrase}`,
+      ).toBeNull();
+    }
+
+    // Even if a prior message didn't match a Stop phrase, an explicit requested-stop acknowledgment suppresses increment continuation too.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Okay")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [],
+        completedAssistantText: "Stopped as you asked. T-02 is left.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+
+    // Publication-only holds inside the user prompt do not disable continuation and carry preservesPublicationHold.
+    const pubHoldAdmission = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [
+        personMessage("msg-1", "Finish all six chapters. Hold off on publishing until I approve."),
+      ],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText:
+        "The full six-chapter revision remains unfinished, and publication is on hold.",
+      defersToParent: false,
+    });
+    expect(pubHoldAdmission?.kind).toBe("admission");
+    expect(pubHoldAdmission?.preservesPublicationHold).toBe(true);
+
+    const pubHoldIncrement = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [personMessage("msg-1", "Implement everything. Ask me before publishing.")],
+      subagents: [],
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Finished T-01.",
+      defersToParent: false,
+      increment: activeIncrement(),
+    });
+    expect(pubHoldIncrement?.kind).toBe("increment");
+    expect(pubHoldIncrement?.preservesPublicationHold).toBe(true);
+
+    // Ordinary new work directives lift an earlier Stop button or typed Stop, while "fix for that already exists, thanks" does not.
+    const stopButtonItem = {
+      type: "run_interrupt_request" as const,
+      runId: "run-1",
+      cause: "user_stop",
+      completedAt: "2027-01-01T10:02:00.000Z",
+      message: "Stopped by user",
+    };
+    for (const newWork of [
+      "Add dark mode to settings",
+      "Create a page",
+      "Update the README",
+      "Write the tests",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            {
+              ...personMessage("msg-1", "Implement increment 2143", {
+                createdAt: "2027-01-01T10:00:00.000Z",
+              }),
+              runId: "run-1",
+            },
+            {
+              ...personMessage("msg-2", newWork, { createdAt: "2027-01-01T10:05:00.000Z" }),
+              runId: "run-2",
+            },
+          ],
+          allTurnItems: [stopButtonItem],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Started the work.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        })?.kind,
+        `expected new work directive to clear Stop button: ${newWork}`,
+      ).toBe("increment");
+    }
+
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Stop.", { createdAt: "2027-01-01T10:00:00.000Z" }),
+          personMessage("msg-2", "fix for that already exists, thanks", {
+            createdAt: "2027-01-01T10:05:00.000Z",
+          }),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [],
+        completedAssistantText: "Noted.",
+        defersToParent: false,
+        increment: activeIncrement(),
+      }),
+    ).toBeNull();
+  });
 });
