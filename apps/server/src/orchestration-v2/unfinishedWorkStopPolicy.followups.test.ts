@@ -7,7 +7,12 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import { decideUnfinishedWorkContinuation } from "./unfinishedWorkContinuation.ts";
-import { detectUnfinishedWorkAdmission, isStopOrPauseText } from "./unfinishedWorkStopPolicy.ts";
+import {
+  detectUnfinishedWorkAdmission,
+  extractAssignedIncrementTaskKeys,
+  extractExcludedIncrementTaskKeys,
+  isStopOrPauseText,
+} from "./unfinishedWorkStopPolicy.ts";
 
 const baseThread = {
   id: "thread:delegated-task:followups",
@@ -457,5 +462,160 @@ describe("unfinishedWorkContinuation review round 25 follow-ups", () => {
       detectUnfinishedWorkAdmission("I fixed the bug where the upload is not finished yet.")
         .matched,
     ).toBe(false);
+  });
+
+  it("avoids catastrophic backtracking on three-digit task lists, keeps multi-verb/questioned publication holds, and detects adjective-qualified admissions", () => {
+    // 50 three-digit task IDs without an exclusion suffix must finish fast (no ReDoS).
+    const fiftyIds = Array.from(
+      { length: 50 },
+      (_, idx) => `T-${String(idx + 1).padStart(3, "0")}`,
+    ).join(", ");
+    const longBrief = `Implement increment 2143: ${fiftyIds}. Merge when green.`;
+    expect(extractExcludedIncrementTaskKeys(longBrief).size).toBe(0);
+    expect(extractAssignedIncrementTaskKeys(longBrief).size).toBe(0);
+    const excluded50 = extractExcludedIncrementTaskKeys(`Skip ${fiftyIds}.`);
+    expect(excluded50.size).toBe(50);
+    expect(excluded50.has("task:1")).toBe(true);
+    expect(excluded50.has("task:50")).toBe(true);
+    const fiftyPlural = Array.from({ length: 50 }, (_, idx) =>
+      String(idx + 1).padStart(3, "0"),
+    ).join(", ");
+    expect(
+      extractExcludedIncrementTaskKeys(
+        `Implement increment 2143: tasks ${fiftyPlural}. Merge when green.`,
+      ).size,
+    ).toBe(0);
+
+    // Multi-verb negated publication holds keep remaining actions held when only one verb is lifted.
+    const partialLift = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMessage("msg-1", "Finish the film. Do not merge, publish, or deploy anything."),
+        personMessage("msg-2", "Merge it and continue"),
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "Chapter 3 remains unfinished.",
+      defersToParent: false,
+    });
+    expect(partialLift?.kind).toBe("admission");
+    expect(partialLift?.preservesPublicationHold).toBe(true);
+
+    // Lifting all held actions clears the publication hold.
+    const fullLift = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMessage("msg-1", "Finish the film. Do not merge, publish, or deploy anything."),
+        personMessage("msg-2", "Merge, publish, and deploy it now."),
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "Chapter 3 remains unfinished.",
+      defersToParent: false,
+    });
+    expect(fullLift?.kind).toBe("admission");
+    expect(fullLift?.preservesPublicationHold).toBe(false);
+
+    // Questions and negated readiness statements never lift an active publication hold.
+    for (const nonLift of ["Ready to publish?", "Not ready to publish."]) {
+      const stillHeld = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+        ],
+        messages: [
+          personMessage("msg-1", "Finish the film. Do not publish it."),
+          personMessage("msg-2", nonLift),
+          personMessage("msg-3", "Continue"),
+        ],
+        subagents: [],
+        completedRunId: "run-3",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: "Chapter 3 remains unfinished.",
+        defersToParent: false,
+      });
+      expect(stillHeld?.kind, nonLift).toBe("admission");
+      expect(stillHeld?.preservesPublicationHold, nonLift).toBe(true);
+    }
+
+    // Repeating a multi-verb ban never lifts the existing publication hold.
+    const repeatedBan = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-3" },
+      ],
+      messages: [
+        personMessage("msg-1", "Do not publish it."),
+        personMessage("msg-2", "Do not merge, publish, or deploy anything."),
+        personMessage("msg-3", "Merge it and continue"),
+      ],
+      subagents: [],
+      completedRunId: "run-3",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "Chapter 3 remains unfinished.",
+      defersToParent: false,
+    });
+    expect(repeatedBan?.kind).toBe("admission");
+    expect(repeatedBan?.preservesPublicationHold).toBe(true);
+
+    // "Do not push or deploy" tracks both actions independently.
+    const pushStillHeld = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMessage("msg-1", "Finish the film. Do not push or deploy anything."),
+        personMessage("msg-2", "Deploy it and continue"),
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: workProgressItems,
+      completedAssistantText: "Chapter 3 remains unfinished.",
+      defersToParent: false,
+    });
+    expect(pushStillHeld?.kind).toBe("admission");
+    expect(pushStillHeld?.preservesPublicationHold).toBe(true);
+
+    // Plain first-person and third-person admissions with intervening adjectives trigger continuation.
+    for (const reply of [
+      "I have not finished the remaining chapters.",
+      "We haven't completed the final two tasks.",
+      "The remaining chapters are not finished.",
+    ]) {
+      expect(detectUnfinishedWorkAdmission(reply).matched, reply).toBe(true);
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Finish the film.")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: workProgressItems,
+        completedAssistantText: reply,
+        defersToParent: false,
+      });
+      expect(decision?.kind, reply).toBe("admission");
+    }
   });
 });

@@ -23,14 +23,45 @@ const USER_STOP_LEADING_VERB =
 // other work instructions remain, and carried forward into `preservesPublicationHold`.
 // Negated forms ("Do not ask me before merging", "No need to ask me before merging")
 // are NOT publication holds.
-const PUBLICATION_HOLD_CLAUSE =
-  /(?:^|[.,!?;—–-]\s*|\b(?:and|but)\s+)(?:(?:please|just)\s+)?(?:(?:do\s+not|don't|never)\s+(?:publish(?:ing)?|publication|post(?:ing)?|upload(?:ing)?|deploy(?:ing)?|releas(?:e|ing)|ship(?:ping)?|merg(?:e|ing)|push(?:ing)?|submit(?:ting)?|announc(?:e|ing)|go(?:ing)?\s+live|broadcast(?:ing)?|shar(?:e|ing)\s+publicly|send(?:ing)?\s+(?:emails?|outreach|newsletters?|announcements?|messages?))|(?:hold\s+(?:off\s+(?:on\s+)?)?|put\s+|keep\s+)(?:(?:the|this|that)\s+)?(?:publish(?:ing)?|publication|post(?:ing)?|upload(?:ing)?|deploy(?:ing)?|releas(?:e|ing)|ship(?:ping)?|merg(?:e|ing)|submit(?:ting)?|announc(?:e|ing))(?:\s+on\s+hold)?|(?<!\b(?:do\s+not|don't|never|no\s+need\s+to|(?:do\s+not|don't)\s+need\s+to|without(?:\s+having)?\s+to)\s+)(?:wait(?:\s+for\s+(?:me|my\s+\w+))?|ask\s+me|check(?:\s+in)?\s+with\s+me|confirm\s+with\s+me|get\s+my\s+(?:ok|okay|approval|sign[- ]?off|go[- ]?ahead)|let\s+me\s+(?:review|approve|check)|(?:show|send|give)\s+me\b[^.!?;—–\n]{0,40})\s+before\s+(?:(?:you|we)\s+)?(?:publish(?:ing)?|publication|post(?:ing)?|upload(?:ing)?|deploy(?:ing)?|releas(?:e|ing)|ship(?:ping)?|merg(?:e|ing)|push(?:ing)?|submit(?:ting)?|announc(?:e|ing)|go(?:ing)?\s+live|broadcast(?:ing)?)|no\s+(?:publish(?:ing)?|publication|public\s+posts?|post(?:ing)?(?:\s+publicly)?|deploy(?:ing|ment)?|merg(?:e|ing)|releas(?:e|ing)|push(?:ing)?\s+to\s+prod(?:uction)?))(?:\s+(?:it|this|that|them|anything|the\s+(?:pr|pull\s+request|video|film|post|release|branch|changes?|article)))?(?:\s+(?:yet|for\s+(?:now|today)|publicly|until\s+i\s+(?:approve|say(?:\s+so)?|confirm|sign\s+off|give\s+the\s+go-?ahead|get\s+back|am\s+back|'m\s+back|return)))?/giu;
+function publicationActionList(atom: string, allowInnerNegation = false): string {
+  const innerNeg = allowInnerNegation ? "(?:(?:do\\s+not|don't|never)\\s+)?" : "";
+  return `${atom}(?:\\s*(?:,\\s*(?:(?:or|nor|and)\\b)?|\\b(?:or|nor|and)\\b|\\/)\\s*${innerNeg}${atom})*`;
+}
+
+const PUBLICATION_HOLD_NEGATED_ATOM =
+  "(?:publish(?:ing)?|publication|post(?:ing)?(?:\\s+publicly)?|public\\s+posts?|upload(?:ing)?|deploy(?:ing|ment)?|releas(?:e|ing)|ship(?:ping)?|merg(?:e|ing)|push(?:ing)?(?:\\s+to\\s+prod(?:uction)?)?|submit(?:ting)?|announc(?:e|ing)|go(?:ing)?\\s+live|broadcast(?:ing)?|shar(?:e|ing)\\s+publicly|send(?:ing)?\\s+(?:emails?|outreach|newsletters?|announcements?|messages?))";
+const PUBLICATION_HOLD_KEEP_ATOM =
+  "(?:publish(?:ing)?|publication|post(?:ing)?|upload(?:ing)?|deploy(?:ing|ment)?|releas(?:e|ing)|ship(?:ping)?|merg(?:e|ing)|submit(?:ting)?|announc(?:e|ing))";
+const PUBLICATION_HOLD_NO_ATOM =
+  "(?:publish(?:ing)?|publication|public\\s+posts?|post(?:ing)?(?:\\s+publicly)?|deploy(?:ing|ment)?|merg(?:e|ing)|releas(?:e|ing)|push(?:ing)?\\s+to\\s+prod(?:uction)?)";
+const PUBLICATION_LIFT_ATOM =
+  "(?:publish|post|upload|deploy|release|ship|merge|push(?:\\s+to\\s+prod(?:uction)?)?|go\\s+live|announce)";
+
+const PUBLICATION_HOLD_CLAUSE = new RegExp(
+  [
+    "(?:^|[.,!?;\u2014\u2013-]\\s*(?:(?:and|but|or|nor)\\s+)?|\\b(?:and|but|or|nor)\\s+)(?:(?:please|just)\\s+)?(?:",
+    `(?:do\\s+not|don't|never)\\s+${publicationActionList(PUBLICATION_HOLD_NEGATED_ATOM, true)}|`,
+    `(?:hold\\s+(?:off\\s+(?:on\\s+)?)?|put\\s+|keep\\s+)(?:(?:the|this|that)\\s+)?${publicationActionList(PUBLICATION_HOLD_KEEP_ATOM)}(?:\\s+on\\s+hold)?|`,
+    `(?<!\\b(?:do\\s+not|don't|never|no\\s+need\\s+to|(?:do\\s+not|don't)\\s+need\\s+to|without(?:\\s+having)?\\s+to)\\s+)(?:wait(?:\\s+for\\s+(?:me|my\\s+\\w+))?|ask\\s+me|check(?:\\s+in)?\\s+with\\s+me|confirm\\s+with\\s+me|get\\s+my\\s+(?:ok|okay|approval|sign[- ]?off|go[- ]?ahead)|let\\s+me\\s+(?:review|approve|check)|(?:show|send|give)\\s+me\\b[^.!?;\u2014\u2013\n]{0,40})\\s+before\\s+(?:(?:you|we)\\s+)?${publicationActionList(PUBLICATION_HOLD_NEGATED_ATOM)}|`,
+    `no\\s+${publicationActionList(PUBLICATION_HOLD_NO_ATOM)})`,
+    "(?:\\s+(?:it|this|that|them|anything|the\\s+(?:pr|pull\\s+request|video|film|post|release|branch|changes?|article)))?",
+    "(?:\\s+to\\s+prod(?:uction)?)?",
+    "(?:\\s+(?:yet|for\\s+(?:now|today)|publicly|until\\s+i\\s+(?:approve|say(?:\\s+so)?|confirm|sign\\s+off|give\\s+the\\s+go-?ahead|get\\s+back|am\\s+back|'m\\s+back|return)))?",
+  ].join(""),
+  "giu",
+);
 
 // Explicit affirmative authorization or clause-initial imperative that lifts an
 // earlier publication/merge/deploy hold ("Publish it now.", "Ok, publish it",
 // "Yes, merge it", "Approved. Publish it.", "Go ahead and publish").
-const EXPLICIT_LIFT_PUBLICATION_HOLD =
-  /(?:\blift\s+(?:the\s+)?(?:publication|publish|merge|deploy|release|push)\s+hold\b|\b(?:ok(?:ay)?|cleared|approved|ready|go\s+ahead(?:\s+and)?|you\s+can|please)\s+(?:to\s+)?(?:publish|post|upload|deploy|release|ship|merge|push|go\s+live|announce)\b|^(?:(?:ok(?:ay)?|yes|yeah|yep|alright|all\s+right|sure|approved|confirmed|great|now|then|please|go\s+ahead(?:\s+and)?|you\s+can)[\s,!.:—–-]+)*(?:publish|post|upload|deploy|release|ship|merge|push|go\s+live|announce)(?=\s*(?:$|[.,!?;—–-](?=$|\s|["')\]])|\b(?:it|this|that|them|now|today|publicly|the\s+(?:pr|pull\s+request|video|film|post|release|branch|changes?|article)|to\b|on\b))))/iu;
+const EXPLICIT_LIFT_PUBLICATION_HOLD = new RegExp(
+  [
+    "(?:\\blift\\s+(?:the\\s+)?(?:publication|publish|merge|deploy|release|push)\\s+hold\\b|",
+    `(?<!\\b(?:not|no|never|don't|do\\s+not|isn't|is\\s+not|aren't|are\\s+not|won't|will\\s+not|can't|cannot|shouldn't|should\\s+not)\\s+)\\b(?:ok(?:ay)?|cleared|approved|ready|go\\s+ahead(?:\\s+and)?|you\\s+can|please)\\s+(?:to\\s+)?${publicationActionList(PUBLICATION_LIFT_ATOM)}\\b|`,
+    `^(?:(?:ok(?:ay)?|yes|yeah|yep|alright|all\\s+right|sure|approved|confirmed|great|now|then|please|go\\s+ahead(?:\\s+and)?|you\\s+can)[\\s,!.:\u2014\u2013-]+)*${publicationActionList(PUBLICATION_LIFT_ATOM)}(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|["')\\]])|\\b(?:it|this|that|them|now|today|publicly|the\\s+(?:pr|pull\\s+request|video|film|post|release|branch|changes?|article)|to\\b|on\\b))))`,
+  ].join(""),
+  "iu",
+);
 
 // Russian stop, negation, handoff, and scope-limit phrases anywhere in a message.
 const RUSSIAN_STOP_OR_SCOPE_LIMIT =
@@ -55,7 +86,8 @@ function collectPublicationHoldActions(clause: string, target: Set<PublicationHo
   }
   if (/\b(?:deploy(?:ing|ment)?|push(?:ing)?\s+to\s+prod(?:uction)?)\b/iu.test(clause)) {
     target.add("deploy");
-  } else if (/\bpush(?:ing)?\b/iu.test(clause)) {
+  }
+  if (/\bpush(?:ing)?\b(?!\s+to\s+prod(?:uction)?\b)/iu.test(clause)) {
     target.add("push");
   }
   if (/\b(?:releas(?:e|ing)|ship(?:ping)?)\b/iu.test(clause)) {
@@ -213,13 +245,13 @@ const WHOLE_INCREMENT_ASSIGNMENT_FOR_FINISH_LINE =
 
 const SCOPED_TASK_ID = /\b(?:t-(\d+)|task\s+(\d+)|step\s+(\d+)|phase\s+(\d+))\b/giu;
 const INCREMENT_TASK_RANGE =
-  /\b(?:t-0*(\d+)\s*(?:\.\.|[-–—]|to|through)\s*t-0*(\d+)|task\s+0*(\d+)\s*(?:\.\.|[-–—]|to|through)\s*(?:task\s+)?0*(\d+))\b/giu;
-const INCREMENT_TASK_ID = /\b(?:t-0*(\d+)|task\s+0*(\d+))\b/giu;
+  /\b(?:t-(\d+)\s*(?:\.\.|[-–—]|to|through)\s*t-(\d+)|task\s+(\d+)\s*(?:\.\.|[-–—]|to|through)\s*(?:task\s+)?(\d+))\b/giu;
+const INCREMENT_TASK_ID = /\b(?:t-(\d+)|task\s+(\d+))\b/giu;
 
 const TASK_TOKEN_PATTERN =
-  "(?:t-0*\\d+(?:\\s*(?:\\.\\.|[-–—]|to|through)\\s*t-0*\\d+)?|task\\s+0*\\d+(?:\\s*(?:\\.\\.|[-–—]|to|through)\\s*(?:task\\s+)?0*\\d+)?)";
+  "(?:t-\\d+(?:\\s*(?:\\.\\.|[-–—]|to|through)\\s*t-\\d+)?|task\\s+\\d+(?:\\s*(?:\\.\\.|[-–—]|to|through)\\s*(?:task\\s+)?\\d+)?)";
 const PLURAL_NUMBERED_TASKS_PATTERN =
-  "tasks\\s+0*\\d+(?:\\s*(?:\\.\\.|[-–—]|to|through)\\s*(?:t-|tasks?\\s+)?0*\\d+|\\s*(?:,\\s*and\\b|,|\\band\\b|&|\\+)\\s*(?:t-|tasks?\\s+)?0*\\d+)+\\b";
+  "tasks\\s+\\d+(?:\\s*(?:\\.\\.|[-–—]|to|through)\\s*(?:t-|tasks?\\s+)?\\d+|\\s*(?:,\\s*and\\b|,|\\band\\b|&|\\+)\\s*(?:t-|tasks?\\s+)?\\d+)+\\b";
 const TASK_LIST_PATTERN = `(?:${PLURAL_NUMBERED_TASKS_PATTERN}|(?:tasks?\\s+)?${TASK_TOKEN_PATTERN}(?:\\s*(?:,\\s*and\\b|,|\\band\\b|&|\\+)\\s*${TASK_TOKEN_PATTERN})*)`;
 
 const NUMBER_WORDS: Readonly<Record<string, number>> = {
@@ -246,9 +278,9 @@ const NUMBER_WORDS: Readonly<Record<string, number>> = {
 };
 
 const EXCLUSIVE_TASK_UPPER_BOUND =
-  /\b(?:stop|pause|halt|hold(?:\s+off)?|wait|end|finish|complete)\s+before\s+(?:t-0*(\d+)|task\s+0*(\d+))\b/giu;
+  /\b(?:stop|pause|halt|hold(?:\s+off)?|wait|end|finish|complete)\s+before\s+(?:t-(\d+)|task\s+(\d+))\b/giu;
 const INCLUSIVE_TASK_UPPER_BOUND =
-  /\b(?:up\s+to(?:\s+and\s+including)?|(?<!\b(?:t-0*\d+|task\s+0*\d+)\s+)(?:through|thru)|(?:do\s+not|don'?t|never)\s+go\s+(?:beyond|past)|no\s+further\s+than|nothing\s+(?:beyond|past|after))\s+(?:t-0*(\d+)|task\s+0*(\d+))\b/giu;
+  /\b(?:up\s+to(?:\s+and\s+including)?|(?<!\b(?:t-\d+|task\s+\d+)\s+)(?:through|thru)|(?:do\s+not|don'?t|never)\s+go\s+(?:beyond|past)|no\s+further\s+than|nothing\s+(?:beyond|past|after))\s+(?:t-(\d+)|task\s+(\d+))\b/giu;
 const FIRST_N_TASKS_LIMIT =
   /\b(?:implement|do|finish|complete|work\s+on|handle|fix|run|tackle|take|build|start|begin|only|just)\s+(?:the\s+)?first\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\s+tasks?\b(?!\s+(?:are|were|have\s+been|is|was)\s+(?:already\s+)?(?:done|finished|complete|completed|merged|shipped|closed|verified)\b)/giu;
 const UNPARSED_TASK_LIMIT_PHRASE =
@@ -258,7 +290,7 @@ const OTHER_OWNER_TASK_CLAUSE =
   /(?:^|[.,!?;—–-]\s*|\b(?:and|but|while)\s+)(?:another|other|a\s+different|the\s+other|a\s+separate|a\s+sibling)\s+(?:worker|thread|agent|lane|person|dev|developer|engineer|team|session)\s+(?:takes?|owns?|handles?|has|is\s+(?:taking|owning|handling|doing|working\s+on)|will\s+(?:take|own|handle|do|work\s+on))[^.!?;—–\n]*/giu;
 
 const COMPLETED_STATUS_TASK_CLAUSE =
-  /(?:^|[\n.,!?;—–-]\s*|\b(?:and|but|while|since|now\s+that|after)\s+)(?:(?:t-0*\d+|task\s+0*\d+)(?:\s*(?:,|and|&)\s*(?:t-0*\d+|task\s+0*\d+))*\s+(?:is|are|was|were|has\s+been|have\s+been)\s+(?:already\s+)?(?:done|finished|complete|completed|merged|shipped|closed|verified|skipped|blocked|cancelled|canceled|in\s+review)|(?:already\s+)?(?:finished|completed|done\s+with|merged|shipped|closed|verified)\s+(?:t-0*\d+|task\s+0*\d+)(?:\s*(?:,|and|&)\s*(?:t-0*\d+|task\s+0*\d+))*)/giu;
+  /(?:^|[\n.,!?;—–-]\s*|\b(?:and|but|while|since|now\s+that|after)\s+)(?:(?:t-\d+|task\s+\d+)(?:\s*(?:,|and|&)\s*(?:t-\d+|task\s+\d+))*\s+(?:is|are|was|were|has\s+been|have\s+been)\s+(?:already\s+)?(?:done|finished|complete|completed|merged|shipped|closed|verified|skipped|blocked|cancelled|canceled|in\s+review)|(?:already\s+)?(?:finished|completed|done\s+with|merged|shipped|closed|verified)\s+(?:t-\d+|task\s+\d+)(?:\s*(?:,|and|&)\s*(?:t-\d+|task\s+\d+))*)/giu;
 
 // Task exclusions and handoffs: "except T-03", "but not T-03", "Skip T-03",
 // "Please leave T-03 to me", "T-03 is mine", "I will do T-02 and T-03 myself",
@@ -383,7 +415,7 @@ function collectIncrementTaskKeysFromSpan(span: string, keys: Set<string>): void
   if (/^tasks\s+\d/iu.test(trimmed)) {
     let rest = trimmed.replace(/^tasks\s+/iu, "");
     rest = rest.replace(
-      /\b0*(\d+)\s*(?:\.\.|[-–—]|to|through)\s*(?:t-|tasks?\s+)?0*(\d+)\b/giu,
+      /\b(\d+)\s*(?:\.\.|[-–—]|to|through)\s*(?:t-|tasks?\s+)?(\d+)\b/giu,
       (_full, startStr: string, endStr: string) => {
         const start = Number(startStr);
         const end = Number(endStr);
@@ -395,7 +427,7 @@ function collectIncrementTaskKeysFromSpan(span: string, keys: Set<string>): void
         return " ";
       },
     );
-    for (const match of rest.matchAll(/(?:^|[\s,&+]|\band\s+)(?:t-|tasks?\s+)?0*(\d+)\b/giu)) {
+    for (const match of rest.matchAll(/(?:^|[\s,&+]|\band\s+)(?:t-|tasks?\s+)?(\d+)\b/giu)) {
       if (match[1] !== undefined) keys.add(`task:${Number(match[1])}`);
     }
     return;
@@ -632,7 +664,7 @@ export function extractAssignedIncrementTaskKeys(raw: string): ReadonlySet<strin
 }
 
 export function taskKeyForIncrementTaskId(taskId: string): string | null {
-  const match = /^(?:t|task)[-_ ]*0*(\d+)$/iu.exec(taskId.trim());
+  const match = /^(?:t|task)[-_ ]*(\d+)$/iu.exec(taskId.trim());
   if (match?.[1] !== undefined) return `task:${Number(match[1])}`;
   return null;
 }
@@ -674,6 +706,14 @@ export function extractExplicitLiftPublicationHoldActions(
   if (text.length === 0) return lifted;
   const held = stripPublicationHoldClauses(text);
   for (const clause of splitDirectiveClauses(held.hasPublicationHold ? held.text : text)) {
+    if (clause.endsWith("?")) continue;
+    if (
+      /\b(?:not|isn't|is\s+not|aren't|are\s+not)\s+(?:yet\s+)?(?:ready|ok(?:ay)?|cleared|approved)\b/iu.test(
+        clause,
+      )
+    ) {
+      continue;
+    }
     if (!isAffirmativeClause(clause)) continue;
     const match = EXPLICIT_LIFT_PUBLICATION_HOLD.exec(clause);
     if (match === null) continue;
@@ -819,7 +859,7 @@ const EXPLICIT_UNFINISHED_DELIVERABLE = new RegExp(
   [
     "(?<!\\b(?:nothing|none|no|no\\s+(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?))\\s+)\\b(?:remains?\\s+(?:unfinished|incomplete)|(?:(?:the|this|that|my|our|full|entire|remaining|overall|six-chapter|final)\\s+(?:[a-z0-9_-]+\\s+){0,2})?(?:work|task|tasks|t-\\d+|task\\s+\\d+|step\\s+\\d+|phase\\s+\\d+|increment(?:\\s+\\d{4}[a-z]?)?|feature|fix|implementation|migration|refactor|video|film|edit|edits|revision|chapter|chapters|chapter\\s+\\d+|section|sections|sectio",
     "n\\s+\\d+|deliverable|deliverables|tests?|build|verification|pr|pull\\s+request|branch|patch|plan|spec|change|changes|suite|cleanup|update|upgrade|rollout|release|render|export|draft|doc|docs|report|audit|review|scene|scenes|clip|clips|shot|shots|part|parts|item|items|rest|it)\\s+(?:is|are)\\s+(?:still\\s+)?(?:unfinished|incomplete)|(?:isn't|aren't)\\s+(?:yet\\s+)?(?:ready|finished|done|complete)(?:\\s+yet)?(?<=\\byet\\b|\\byet\\s+(?:ready|finished|done|complete))|(?:is|are)\\s+not\\s+(?:yet\\s+(?:ready|finishe",
-    "d|done|complete)|(?:ready|finished|done|complete)\\s+yet)|(?:i|we)\\s+(?:have\\s+not|haven't)\\s+(?:finished|completed|done)\\b[^.!?\\n]{0,60}(?:\\byet\\b|\\b(?:the|this|that|these|those|all|my|our)\\s+(?:work|tasks?|tests?|checks?|changes?|edits?|implementation|feature|fix|migration|refactor|video|film|chapters?|sections?|deliverables?|build|verification)\\b)|(?<!\\bno\\s+)work\\s+remains(?:\\s+(?:on|for|in|to\\s+be\\s+done))?|(?:the\\s+|this\\s+|that\\s+|my\\s+|our\\s+|full\\s+|entire\\s+|remaining\\s+)(?:work|task|ta",
+    "d|done|complete)|(?:ready|finished|done|complete)\\s+yet)|(?:i|we)\\s+(?:still\\s+)?(?:have\\s+not|haven't)\\s+(?:yet\\s+)?(?:finished|completed|done)\\b[^.!?\\n]{0,60}(?:\\byet\\b|\\b(?:the|this|that|these|those|all|my|our)\\s+(?:[a-z0-9_-]+\\s+){0,2}(?:work|tasks?|steps?|phases?|items?|parts?|rest|increment|tests?|checks?|suite|changes?|edits?|revisions?|implementation|feature|fix|patch|migration|refactor|video|film|chapters?|sections?|scenes?|clips?|shots?|deliverables?|build|verification|render|export|draft|docs?|report|cleanup)\\b)|(?<!\\bno\\s+)work\\s+remains(?:\\s+(?:on|for|in|to\\s+be\\s+done))?|(?:the\\s+|this\\s+|that\\s+|my\\s+|our\\s+|full\\s+|entire\\s+|remaining\\s+)(?:[a-z0-9_-]+\\s+){0,2}(?:work|task|ta",
     "sks|increment|feature|fix|implementation|migration|refactor|video|film|edit|edits|revision|chapter|chapters|section|sections|deliverable|deliverables|tests?|build|verification)\\s+(?:is|are)\\s+not\\s+(?:yet\\s+)?(?:complete|finished|done)|still\\s+(?:unfinished|incomplete))\\b",
   ].join(""),
   "iu",
