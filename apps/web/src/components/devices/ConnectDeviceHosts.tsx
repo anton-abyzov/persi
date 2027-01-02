@@ -190,7 +190,13 @@ export function useConnectDevices(
     const onBlur = () => {
       if (!document.hasFocus()) setLoaded(null);
     };
+    let unsubscribeOwner: (() => void) | undefined;
     if (prompt) {
+      // Shell ownership may arrive after focus. Never reuse an old list on handoff.
+      unsubscribeOwner = window.desktopBridge?.onNotificationOwnerChange?.((owner) => {
+        if (owner) onVisible();
+        else setLoaded(null);
+      });
       window.addEventListener("blur", onBlur);
       window.addEventListener("focus", onVisible);
     }
@@ -198,6 +204,7 @@ export function useConnectDevices(
     return () => {
       if (views.delete(refreshView) && views.size === 0) readers.delete(environmentId);
       stopped = true;
+      unsubscribeOwner?.();
       generation.current++;
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("focus", onVisible);
@@ -246,10 +253,13 @@ export function useConnectDevicesActions(
           );
         }
         return problem;
-      } catch (cause) {
-        return cause instanceof Error
-          ? cause.message
-          : tx("Could not reach this machine. Try again.");
+      } catch {
+        // The host may have accepted the answer before the reply was lost.
+        return (
+          tx("Could not confirm the answer from {machine}.", { machine }) +
+          " " +
+          tx("Refresh Machines and check the result before retrying.")
+        );
       } finally {
         await refresh();
       }

@@ -28,6 +28,8 @@ const world = vi.hoisted(() => {
     writes: [] as string[],
     notices: [] as string[],
     observed: [] as string[],
+    errors: [] as Array<{ title: string; description: string; timeout: number }>,
+    transportFailure: false,
     canApprove: true,
     /** A machine whose list cannot be read, and one whose answer is held back. */
     failing: null as string | null,
@@ -88,7 +90,13 @@ vi.mock("../../cloud/publicConfig", async (importOriginal) => ({
 }));
 vi.mock("../../confirmDialog", () => ({ requestConfirmDialog: async () => false }));
 vi.mock("../ui/toast", () => ({
-  toastManager: { add: ({ title }: { title: string }) => world.state.observed.push(title) },
+  toastManager: {
+    add: (toast: { type: string; title: string; description: string; timeout: number }) => {
+      if (toast.type === "error") world.state.errors.push(toast);
+      world.state.observed.push(toast.title);
+    },
+    close: () => {},
+  },
   stackedThreadToast: (toast: unknown) => toast,
 }));
 vi.mock("../../state/entities", () => ({
@@ -159,6 +167,7 @@ vi.mock("../../studio/connectDevices", async () => {
       approve: async (environmentId: string, code: string) => {
         world.state.writes.push(environmentId);
         await world.state.approving;
+        if (world.state.transportFailure) throw new Error("transport unavailable");
         const list = environmentId === "env-oak" ? "pending" : "otherPending";
         const id = CODES[code.replace(/[\s-]/g, "").toUpperCase()];
         const match = world.state[list].find((request) => request.id === id);
@@ -285,6 +294,8 @@ beforeEach(() => {
   world.state.writes = [];
   world.state.notices = [];
   world.state.observed = [];
+  world.state.errors = [];
+  world.state.transportFailure = false;
   world.state.canApprove = true;
   world.state.pending = [];
   world.state.otherPending = [];
@@ -303,6 +314,7 @@ beforeEach(() => {
 afterEach(async () => {
   await unmount();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("a new device opens the pop-up for itself, not for the ones put off", () => {
@@ -757,6 +769,7 @@ describe("one active approval surface", () => {
     expect(prompt()?.querySelector('[data-slot="dialog-close"]')).toBeNull();
     await act(async () => release());
     expect(prompt()?.textContent).toContain("asked for Oak");
+    expect(world.state.errors).toEqual([]);
     expect(button("Later").disabled).toBe(false);
     expect(document.querySelector("[data-sibling]")?.textContent).toBe("1");
     await type("K7QX2M");
@@ -764,6 +777,97 @@ describe("one active approval surface", () => {
     expect(world.state.log).toEqual(["approve request-a"]);
     expect(prompt()).toBeNull();
     expect(document.querySelector("[data-sibling]")?.textContent).toBe("0");
+  });
+
+  it("reports a refusal after losing focus and remounting without bringing the input back", async () => {
+    world.state.pending = [first];
+    let release!: () => void;
+    world.state.approving = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await mount(() => <DeviceApprovalPromptHost />);
+    await type("P4RT9W");
+    await press("Allow");
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    await act(async () => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(prompt()).toBeNull();
+    vi.mocked(document.hasFocus).mockReturnValue(true);
+    await machineChanged();
+    expect(prompt()?.querySelector("input")?.value).toBe("");
+    await act(async () => release());
+    expect(world.state.errors).toMatchObject([
+      { title: "Oak", description: expect.stringContaining("asked for Oak"), timeout: 0 },
+    ]);
+    expect(button("Allow").disabled).toBe(true);
+    await type("K7QX2M");
+    await press("Allow");
+    expect(world.state.log).toEqual(["approve request-a"]);
+  });
+
+  it.each(["local", "remote"])(
+    "reports a lost %s answer even when refreshing the list also fails",
+    async (source) => {
+      const local = source === "local";
+      if (local) world.state.pending = [first];
+      else remote();
+      await mount(() => (local ? <DeviceApprovalPromptHost /> : <RemoteWaitingDevices />));
+      const form = document.querySelector<HTMLFormElement>("[data-device-code-form]")!;
+      const input = form.querySelector("input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          "TEST23",
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const target = local ? "env-oak" : "env-elm";
+      world.state.failing = target;
+      world.state.transportFailure = true;
+      await act(async () => form.requestSubmit());
+      expect(form.isConnected).toBe(false);
+      expect(world.state.errors).toMatchObject([
+        {
+          title: local ? "Oak" : "Elm",
+          description: expect.stringContaining("Refresh Machines"),
+          timeout: 0,
+        },
+      ]);
+      expect(world.state.writes).toEqual([target]);
+      expect(world.state.log).toEqual([]);
+      world.state.failing = null;
+      world.state.transportFailure = false;
+      await machineChanged();
+      expect(document.querySelector<HTMLInputElement>("[data-device-code-form] input")?.value).toBe(
+        "",
+      );
+      if (!local) expect(prompt()).toBeNull();
+    },
+  );
+
+  it("drops an obsolete prompt immediately on owner change and rechecks before restoring", async () => {
+    let changed: ((owner: boolean) => void) | undefined;
+    vi.stubGlobal("desktopBridge", {
+      onNotificationOwnerChange: (fn: (owner: boolean) => void) => {
+        changed = fn;
+        return () => {
+          changed = undefined;
+        };
+      },
+    });
+    world.state.pending = [first];
+    await mount(() => <DeviceApprovalPromptHost />);
+    expect(rows()).toEqual([first.id]);
+    world.state.owner = false;
+    await act(async () => changed?.(false));
+    expect(prompt()).toBeNull();
+    world.state.pending = [second];
+    world.state.owner = true;
+    await act(async () => changed?.(true));
+    expect(rows()).toEqual([second.id]);
+    await unmount();
+    expect(changed).toBeUndefined();
   });
 
   it("excludes expired requests and clears input on replacement or loss of focus", async () => {

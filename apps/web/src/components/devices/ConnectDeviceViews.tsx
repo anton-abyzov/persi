@@ -13,7 +13,14 @@ import {
   TabletIcon,
   XIcon,
 } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import {
   type ConnectDevice,
@@ -56,6 +63,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Input } from "../ui/input";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -67,6 +75,7 @@ export type ApproveWithCode = (code: string) => Promise<string | null>;
 
 function CodeForm({
   id,
+  machine,
   label,
   onApprove,
   approvalKey,
@@ -76,6 +85,7 @@ function CodeForm({
   compact = false,
 }: {
   id: string;
+  machine: string;
   approvalKey: string;
   requests: ReadonlyArray<ConnectDeviceRequest>;
   label: string;
@@ -99,19 +109,47 @@ function CodeForm({
     if (autoFocus) input.current?.focus();
   }, [autoFocus]);
 
+  // Focus loss or a failed post-write read may remove the form before
+  // React commits the inline error. Deliver that reply once, without the code.
+  const pendingError = useRef<(() => void) | null>(null);
+  useLayoutEffect(
+    () => () => {
+      pendingError.current?.();
+      pendingError.current = null;
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (error) pendingError.current = null;
+  }, [error]);
+  const report = (problem: string) => {
+    const notify = () =>
+      toastManager.add({
+        ...stackedThreadToast({ type: "error", title: machine, description: problem, timeout: 0 }),
+        id: approvalKey,
+      });
+    if (!input.current) {
+      notify();
+      return;
+    }
+    pendingError.current = notify;
+    setError(problem);
+  };
+
   const allow = async (event: FormEvent) => {
     event.preventDefault();
     if (!isCompleteApprovalCode(code) || current || disabled) return;
     const operation = beginMachineAction(approvalKey, "approve");
     if (!operation) return;
     operation.watch();
+    toastManager.close(approvalKey);
     setError(null);
     try {
       const problem = await onApprove(code);
-      setError(problem ?? null);
-      if (!problem) setDraft(null);
-    } catch (failure) {
-      setError(actionError(failure));
+      if (problem) report(problem);
+      else setDraft(null);
+    } catch {
+      report(tx("Refresh Machines and check the result before retrying."));
     } finally {
       operation.finish();
     }
@@ -432,6 +470,7 @@ export function DeviceApprovalPrompt({
             )}
           </p>
           <CodeForm
+            machine={machine}
             key={approvalKey}
             id="prompt"
             approvalKey={approvalKey}
@@ -789,6 +828,7 @@ export function ConnectDevicesList({
         ) : null}
         {snapshot.canApprove ? (
           <CodeForm
+            machine={machine}
             compact
             key={approvalKey}
             approvalKey={approvalKey}
