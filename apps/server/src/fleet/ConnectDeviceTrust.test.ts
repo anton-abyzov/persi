@@ -43,7 +43,7 @@ const refusedCode = (verdict: ConnectDeviceTrust.TrustVerdict) => {
 type Machine = Layer.Success<ReturnType<typeof layerMachine>> | Scope.Scope;
 
 const withMachine = <A, E>(test: Effect.Effect<A, E, Machine>) =>
-  Effect.scoped(test.pipe(Effect.provide(layerMachine())));
+  Effect.scoped(test.pipe(Effect.provide(Layer.fresh(layerMachine()))));
 
 const storePath = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -75,6 +75,45 @@ it("gates Connect devices and hub-linked phones only", () => {
   ])
     expect(ConnectDeviceTrust.gatedDevice({ subject, proofKeyThumbprint: "k" })).toBeNull();
 });
+
+it.effect("Later and approval settle on just one host even when the same phone retries both", () =>
+  withMachine(
+    Effect.gen(function* () {
+      const a = yield* ConnectDeviceTrust.ConnectDeviceTrust;
+      const phone = connect("fixture-handset", "Test phone");
+      const code = refusedCode(yield* a.check(phone));
+      const owner = { code, approvedBy: "local owner", approverKey: null };
+      const request = (yield* a.snapshot).pending[0]!;
+      yield* a.later([request.id]);
+      expect(refusedCode(yield* a.check(phone))).toBe(code);
+      expect((yield* a.snapshot).later).toEqual([request.device]);
+
+      yield* withMachine(
+        Effect.gen(function* () {
+          const b = yield* ConnectDeviceTrust.ConnectDeviceTrust;
+          expect(b === a).toBe(false);
+          expect((yield* b.snapshot).pending).toHaveLength(0);
+          // Before B issues a challenge, a code from A must never be redeemable there.
+          expect((yield* b.approve(owner)).status).toBe("not-found");
+          const other = refusedCode(yield* b.check(phone));
+          expect((yield* b.snapshot).later).toEqual([]);
+          expect((yield* a.approve({ ...owner, approverKey: "jkt:fixture-handset" })).status).toBe(
+            "self",
+          );
+          expect((yield* a.approve(owner)).status).toBe("approved");
+          expect((yield* a.approve(owner)).status).toBe("not-found");
+          expect((yield* a.check(phone))._tag).toBe("allowed");
+          expect((yield* a.snapshot).later).toEqual([]);
+          expect(refusedCode(yield* b.check(phone))).toBe(other);
+          yield* b.deny((yield* b.snapshot).pending[0]!.id);
+          expect((yield* b.approve({ ...owner, code: other })).status).toBe("not-found");
+          expect((yield* b.check(phone))._tag).toBe("refused");
+          expect((yield* a.check(phone))._tag).toBe("allowed");
+        }),
+      );
+    }),
+  ),
+);
 
 it.effect("a new device waits with one 6-character code until the owner types it", () =>
   withMachine(

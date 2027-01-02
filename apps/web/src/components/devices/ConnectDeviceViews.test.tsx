@@ -304,6 +304,7 @@ describe("one answer at a time (1406)", () => {
     });
     await type("P4RT9W");
     await act(async () => button("Allow").click());
+    expect(button("Later").disabled).toBe(true);
     expect(denies().map((deny) => deny.disabled)).toEqual([true, true]);
     await act(async () => denies()[1]!.click());
     expect(denied).toEqual([]);
@@ -324,6 +325,7 @@ describe("one answer at a time (1406)", () => {
     await type("K7QX2M");
     await act(async () => denies()[1]!.click());
     expect(prompt()!.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(true);
+    expect(button("Later").disabled).toBe(true);
     expect(denies().map((deny) => deny.disabled)).toEqual([true, true]);
     await act(async () => {
       prompt()!.querySelector("form")!.requestSubmit();

@@ -13,7 +13,14 @@ import {
   TabletIcon,
   XIcon,
 } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import {
   type ConnectDevice,
@@ -56,6 +63,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Input } from "../ui/input";
 import { SettingsSection } from "../settings/settingsLayout";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -67,6 +75,7 @@ export type ApproveWithCode = (code: string) => Promise<string | null>;
 
 function CodeForm({
   id,
+  machine,
   label,
   onApprove,
   approvalKey,
@@ -76,6 +85,7 @@ function CodeForm({
   compact = false,
 }: {
   id: string;
+  machine: string;
   approvalKey: string;
   requests: ReadonlyArray<ConnectDeviceRequest>;
   label: string;
@@ -99,19 +109,47 @@ function CodeForm({
     if (autoFocus) input.current?.focus();
   }, [autoFocus]);
 
+  // Focus loss or a failed post-write read may remove the form before
+  // React commits the inline error. Deliver that reply once, without the code.
+  const pendingError = useRef<(() => void) | null>(null);
+  useLayoutEffect(
+    () => () => {
+      pendingError.current?.();
+      pendingError.current = null;
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    if (error) pendingError.current = null;
+  }, [error]);
+  const report = (problem: string) => {
+    const notify = () =>
+      toastManager.add({
+        ...stackedThreadToast({ type: "error", title: machine, description: problem, timeout: 0 }),
+        id: approvalKey,
+      });
+    if (!input.current) {
+      notify();
+      return;
+    }
+    pendingError.current = notify;
+    setError(problem);
+  };
+
   const allow = async (event: FormEvent) => {
     event.preventDefault();
     if (!isCompleteApprovalCode(code) || current || disabled) return;
     const operation = beginMachineAction(approvalKey, "approve");
     if (!operation) return;
     operation.watch();
+    toastManager.close(approvalKey);
     setError(null);
     try {
       const problem = await onApprove(code);
-      setError(problem ?? null);
-      if (!problem) setDraft(null);
-    } catch (failure) {
-      setError(actionError(failure));
+      if (problem) report(problem);
+      else setDraft(null);
+    } catch {
+      report(tx("Refresh Machines and check the result before retrying."));
     } finally {
       operation.finish();
     }
@@ -267,10 +305,23 @@ export function DeviceApprovalPrompt({
   laterOnMachine?: boolean;
   onApprove: ApproveWithCode;
   onDeny: (requestId: string) => Promise<void>;
-  onLater: () => void;
+  onLater: () => void | Promise<void>;
 }) {
   const tx = useTx();
   const approvalKey = deviceApprovalKey(environmentId ?? machine);
+  const busy = useMachineAction(approvalKey) !== undefined;
+  // Escape, backdrop, close and Later must respect an Allow or Deny that
+  // might still land. Acquire synchronously, even before React re-renders.
+  const defer = async () => {
+    const operation = beginMachineAction(approvalKey, "later");
+    if (!operation) return;
+    try {
+      operation.watch();
+      await onLater();
+    } finally {
+      operation.finish();
+    }
+  };
   const only = requests.length === 1 ? requests[0]! : null;
   if (requests.length === 0) return null;
   const hubOf = (request: ConnectDeviceRequest) =>
@@ -280,9 +331,15 @@ export function DeviceApprovalPrompt({
       ? tx("1 device waiting")
       : tx("{count} devices waiting", { count: requests.length });
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onLater())}>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) void defer();
+      }}
+    >
       <DialogPopup
         className="max-w-md"
+        showCloseButton={!busy}
         data-device-approval-prompt={requests.map((request) => request.id).join(" ")}
       >
         <DialogHeader>
@@ -413,6 +470,7 @@ export function DeviceApprovalPrompt({
             )}
           </p>
           <CodeForm
+            machine={machine}
             key={approvalKey}
             id="prompt"
             approvalKey={approvalKey}
@@ -438,7 +496,7 @@ export function DeviceApprovalPrompt({
               ? ` ${tx("Later hides this request for {machine} across devices.", { machine })}`
               : null}
           </span>
-          <Button variant="outline" size="sm" onClick={onLater}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void defer()}>
             {tx("Later")}
           </Button>
         </DialogFooter>
@@ -770,6 +828,7 @@ export function ConnectDevicesList({
         ) : null}
         {snapshot.canApprove ? (
           <CodeForm
+            machine={machine}
             compact
             key={approvalKey}
             approvalKey={approvalKey}

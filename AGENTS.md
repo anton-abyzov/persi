@@ -54,6 +54,7 @@ WebSocket request -> command -> pure orchestrator -> events -> atomic sink (even
 | Persi Jarvis local speech   | `bash native/live-control/tests/check.sh localspeech`                                                                                                      |
 | Remote Mac viewer, headless | `node apps/web/tests/screen-viewer-keys/verify.mjs <absolute-evidence-directory>`                                                                          |
 | Live Control on macOS       | `bash native/live-control/tests/check.sh all`                                                                                                              |
+| Device approvals | `node node_modules/vite-plus/bin/vp test run ConnectDeviceHosts.test.tsx ConnectDeviceViews.test.tsx ConnectDeviceTrust.test.ts connectDevicesHttp.test.ts` |
 | Machine access              | `node node_modules/vite-plus/bin/vp test run MachinesSettings.test.tsx machineDirections.logic.test.ts IncomingWorkerSetup.test.tsx machineAction.test.ts` |
 | Machine resources           | `node node_modules/vite-plus/bin/vp test run apps/server/src/resourceTelemetry apps/web/src/components/machineResources`                                   |
 | Live Control stage timings  | `bash native/live-control/tests/check.sh bench`                                                                                                            |
