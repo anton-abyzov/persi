@@ -183,14 +183,30 @@ describe("unfinishedWorkContinuation", () => {
       }),
     ).toBeNull();
 
-    // Blocked task excluded
+    // A blocked sibling task is skipped without shutting off remaining unblocked tasks
+    const withBlockedSibling = decideUnfinishedWorkContinuation({
+      ...baseInput,
+      increment: activeIncrement({
+        tasks: [
+          { id: "T-01", title: "Done", status: "done" },
+          { id: "T-02", title: "Planned", status: "planned" },
+          { id: "T-09", title: "Blocked", status: "blocked" },
+        ] as never,
+      }),
+    });
+    expect(withBlockedSibling?.kind).toBe("increment");
+    if (withBlockedSibling?.kind === "increment") {
+      expect(withBlockedSibling.remainingTaskIds).toEqual(["T-02"]);
+    }
+
+    // Only blocked tasks remaining returns null
     expect(
       decideUnfinishedWorkContinuation({
         ...baseInput,
         increment: activeIncrement({
           tasks: [
-            { id: "T-01", title: "Blocked", status: "blocked" },
-            { id: "T-02", title: "Planned", status: "planned" },
+            { id: "T-01", title: "Done", status: "done" },
+            { id: "T-02", title: "Blocked", status: "blocked" },
           ] as never,
         }),
       }),

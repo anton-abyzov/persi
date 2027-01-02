@@ -847,4 +847,94 @@ describe("unfinishedWorkContinuation regressions", () => {
       ).toBe(false);
     }
   });
+
+  it("honors mid-message stops, handoffs, and deferrals, ignores review/status answers, and detects plural admissions (review round 5)", () => {
+    // Explicit stops, handoffs, and review-before-continuing deferrals suppress continuation.
+    for (const stopOrHandoff of [
+      "Implement T-01, then stop and show me.",
+      "Thanks, I'll take it from here.",
+      "No more work on this.",
+      "Let me review before you continue.",
+      "Let me check this first.",
+      "We're done here.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", stopOrHandoff)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Finished T-01 and prepared a summary.",
+          defersToParent: false,
+          increment: activeIncrement(),
+        }),
+        `expected stop/handoff to suppress continuation: ${stopOrHandoff}`,
+      ).toBeNull();
+    }
+
+    // Review requests and status questions never turn review findings into self-edit continuations.
+    for (const [prompt, reply] of [
+      [
+        "Review PR #12 and tell me what you think.",
+        "I reviewed the PR. The migration is not complete yet, and the tests miss the error path.",
+      ],
+      ["Is PR #12 ready?", "The PR is not ready yet: the migration lacks a rollback."],
+      [
+        "Review PR #12 and summarize findings.",
+        "Two chapters of the migration guide are unfinished and the tests aren't ready yet.",
+      ],
+      ["Review the fix in PR #12.", "The migration is not complete yet."],
+      ["Check if the migration is complete.", "No, the migration is not complete yet."],
+      ["Give me a status update on PR #12.", "PR #12 is not ready yet."],
+    ] as const) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", prompt)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [],
+          completedAssistantText: reply,
+          defersToParent: false,
+        }),
+        `expected review/status answer not to trigger continuation: "${prompt}" -> "${reply}"`,
+      ).toBeNull();
+    }
+
+    // Plain plural admissions on assigned editing work are detected.
+    for (const reply of [
+      "Chapters 1-3 are edited. Chapters 4-6 are not done yet.",
+      "Chapters 1-3 are edited. Two chapters are unfinished.",
+      "Chapters 1-3 are edited. Chapters 4-6 aren't ready yet.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", "Edit all chapters.")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: reply,
+          defersToParent: false,
+        })?.kind,
+        `expected plural admission to trigger continuation: ${reply}`,
+      ).toBe("admission");
+    }
+
+    // Negated plural forms do not false-trigger.
+    for (const reply of [
+      "None of the chapters are unfinished.",
+      "No chapters are unfinished.",
+      "The chapters are no longer unfinished.",
+    ]) {
+      expect(detectUnfinishedWorkAdmission(reply).matched, reply).toBe(false);
+    }
+  });
 });

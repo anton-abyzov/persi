@@ -15603,28 +15603,64 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           yield* threadDispatch.withLock(parentThreadId, finalizeAppOwnedSubagent(threadId));
       }
       if (stored.event.type === "run.updated") {
-        yield* threadDispatch.withLock(
-          threadId,
-          finalizeDelegatedCompletionDelivery(threadId, stored.event.payload.id),
-        );
-      }
-      yield* threadDispatch.withLock(threadId, finishDeferredResolution(threadId));
-      yield* threadDispatch.withLock(
-        threadId,
-        (completedRunPayload !== null
-          ? releaseUnattendedHolds(threadId, completedRunPayload.id)
-          : Effect.void
-        ).pipe(
-          Effect.andThen(
-            startNextQueuedRun(
-              threadId,
-              stored.event.type === "run.updated" && stored.event.payload.status === "failed"
-                ? { failedRunId: stored.event.payload.id }
-                : undefined,
+        yield* threadDispatch
+          .withLock(
+            threadId,
+            finalizeDelegatedCompletionDelivery(threadId, stored.event.payload.id),
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to finalize delegated completion delivery", {
+                threadId,
+                runId: stored.event.payload.id,
+                cause,
+              }),
             ),
-          ),
+          );
+      }
+      yield* threadDispatch.withLock(threadId, finishDeferredResolution(threadId)).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to finish deferred resolution on terminal run", {
+            threadId,
+            sequence: stored.sequence,
+            cause,
+          }),
         ),
       );
+      yield* threadDispatch
+        .withLock(
+          threadId,
+          (completedRunPayload !== null
+            ? releaseUnattendedHolds(threadId, completedRunPayload.id).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Failed to release unattended holds on completed run", {
+                    threadId,
+                    runId: completedRunPayload.id,
+                    cause,
+                  }),
+                ),
+              )
+            : Effect.void
+          ).pipe(
+            Effect.andThen(
+              startNextQueuedRun(
+                threadId,
+                stored.event.type === "run.updated" && stored.event.payload.status === "failed"
+                  ? { failedRunId: stored.event.payload.id }
+                  : undefined,
+              ),
+            ),
+          ),
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to start next queued run on terminal run", {
+              threadId,
+              sequence: stored.sequence,
+              cause,
+            }),
+          ),
+        );
       // Decide unfinished-work continuation under this thread's lock before
       // finalizeAppOwnedSubagent delivers a premature completion to a parent
       // coordinator (increment 2143). Locks stay strictly sequential, never nested.
