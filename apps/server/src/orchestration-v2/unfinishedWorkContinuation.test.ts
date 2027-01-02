@@ -1245,5 +1245,120 @@ describe("unfinishedWorkContinuation", () => {
     ]) {
       expect(detectUnfinishedWorkAdmission(scheduledReply).matched, scheduledReply).toBe(false);
     }
+
+    // 4. Coordinator and forwarded Stops apply the same fallback and fail-closed follow-up rules as person Stops.
+    const coordinatorAndForwardedStops = [
+      "Plans changed, stop.",
+      "This is going the wrong way, stop.",
+      "The user cancelled this increment.",
+      "Priorities changed: this increment is on hold.",
+      "Anton paused this project. Commit your WIP.",
+    ];
+    for (const stopText of coordinatorAndForwardedStops) {
+      for (const senderKind of ["coordinator", "forwarded"] as const) {
+        const followupMsg =
+          senderKind === "coordinator"
+            ? {
+                id: MessageId.make("msg-2"),
+                text: stopText,
+                createdAt: "2027-01-01T10:05:00.000Z",
+                createdBy: "agent" as const,
+                creationSource: "mcp" as const,
+                senderThreadId: ThreadId.make("project-coordinator:proj-1"),
+              }
+            : {
+                id: MessageId.make("msg-2"),
+                text: stopText,
+                createdAt: "2027-01-01T10:05:00.000Z",
+                createdBy: "user" as const,
+                creationSource: "mcp" as const,
+                senderThreadId: ThreadId.make("thread-other"),
+              };
+        expect(
+          decideUnfinishedWorkContinuation({
+            thread: baseThread,
+            shell: baseShell,
+            runs: [
+              { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+              { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+            ],
+            messages: [
+              personMsg("msg-1", "Implement increment 2143-foo-bar.", "2027-01-01T10:00:00.000Z"),
+              followupMsg,
+            ],
+            subagents: [],
+            increment: activeIncrement(),
+            completedRunId: "run-2",
+            completedRunTurnItems: [{ type: "command_execution" }],
+            completedAssistantText:
+              "Committed the work in progress as abc1234 and pushed the branch.",
+            defersToParent: false,
+            coordinatorThreadId: "project-coordinator:proj-1",
+          }),
+          `expected ${senderKind} stop to halt continuation: ${stopText}`,
+        ).toBeNull();
+      }
+    }
+
+    // 5. Completed-work reports mentioning background jobs, 403 behavior, or polling intervals do not disable continuation.
+    for (const completedWorkReply of [
+      "T-01 is done: exports now run in the background.",
+      "T-01 is done. The endpoint returns 403 for strangers.",
+      "T-01 is done. The poller checks every 5 minutes.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: activeIncrement(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: completedWorkReply,
+          defersToParent: false,
+        })?.kind,
+        `expected completed-work report to continue increment: ${completedWorkReply}`,
+      ).toBe("increment");
+    }
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMsg("msg-1", "Finish the six-chapter video edit.", "2027-01-01T10:00:00.000Z"),
+        ],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText:
+          "I fixed the music in the background of chapter 2. The six-chapter edit remains unfinished, and publication is on hold.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("admission");
+
+    // 6. Sibling ownership note ("Another thread owns X; leave it alone") inside a brief does not act as a full Stop.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMsg(
+            "msg-1",
+            "Implement increment 2143. Another thread owns the auth work; leave it alone.",
+            "2027-01-01T10:00:00.000Z",
+          ),
+        ],
+        subagents: [],
+        increment: activeIncrement(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Completed T-01.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("increment");
   });
 });

@@ -1083,6 +1083,9 @@ describe("fullAccessAskRefusal", () => {
       "Should I move the Save button next to the browser preview?",
       "Should I open a PR to the React repo?",
       "Should I run the load tests against the customer site?",
+      "Should I run the load test suite on the clinic system?",
+      "Delete the second copy and the original recordings?",
+      "CI is red. Approve merging PR #2282?",
       "Merge and ship it? Anton said to wait.",
       "Should I ship PR #12? Anton said to wait.",
       "Should I close increment 2143? Two tasks are left.",
@@ -1100,6 +1103,12 @@ describe("fullAccessAskRefusal", () => {
       "Should we close the increment?",
       "Shall I merge the change?",
       "Should I merge the branch?",
+      "Should I merge PR #2282 to main?",
+      "Should I merge PR #2282 once CI passes?",
+      "Merge PR #2282 after the review passes?",
+      "The build failed. Should I retry the build?",
+      "Ok to merge?",
+      "Approve merging PR #2282?",
       "Should I open a PR?",
       "Should I run the unit tests?",
     ]) {
@@ -1108,5 +1117,9 @@ describe("fullAccessAskRefusal", () => {
         `expected bare routine question refused: ${bareQuestion}`,
       ).toBe("process_step_approval");
     }
+    expect(
+      ask("A Finder window covers the app. May I minimize it?", [{ label: "Yes" }, { label: "No" }])
+        ?.category,
+    ).toBe("ordinary_computer_use");
   });
 });

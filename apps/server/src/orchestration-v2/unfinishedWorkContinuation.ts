@@ -478,15 +478,20 @@ function resolveActiveStopOrScopeLimit(
     if (isWorkOrResume) {
       seenWorkAssignment = true;
     }
-    if (isPerson) {
-      if (seenWorkAssignment && !isWorkOrResume && hasUnnegatedStopPauseOrHoldWord(text)) {
-        personStop = {
-          scopedTaskKeys: extractScopedTaskKeys(text),
-          readOnly: false,
-          incrementBlockedOnly: false,
-        };
-        continue;
+    if (seenWorkAssignment && !isWorkOrResume && hasUnnegatedStopPauseOrHoldWord(text)) {
+      const fallbackStop: ActiveStopState = {
+        scopedTaskKeys: extractScopedTaskKeys(text),
+        readOnly: false,
+        incrementBlockedOnly: false,
+      };
+      if (isPerson) {
+        personStop = fallbackStop;
+      } else {
+        otherStop = fallbackStop;
       }
+      continue;
+    }
+    if (isPerson) {
       personStop = advanceStopState(personStop, message);
       otherStop = advanceStopState(otherStop, message);
     } else {
@@ -1330,16 +1335,17 @@ export function decideUnfinishedWorkContinuation(input: {
   }
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress && !latestIsWorkOrResumeDirective;
-  // Fail closed on the increment path after a later person message: tool progress alone
-  // (e.g. running `git commit` or `git push` to park WIP) must not restart the increment
-  // unless that follow-up is a recognized resume, work, steering, affirmative, or card answer.
-  const hasLaterPersonFollowup =
+  // Fail closed on the increment path after a later stop-authority message (person,
+  // coordinator, or forwarded): tool progress alone (e.g. running `git commit` or
+  // `git push` to park WIP) must not restart the increment unless that follow-up is
+  // a recognized resume, work, steering, affirmative, or choice card answer.
+  const hasLaterAuthorityFollowup =
     orderedAuthority.length > 1 &&
     latestAuthorityMessage !== undefined &&
-    isGenuinePersonMessage(latestAuthorityMessage, input.allTurnItems) &&
+    isStopAuthorityMessage(latestAuthorityMessage, input.allTurnItems, input.coordinatorThreadId) &&
     !isUnfinishedWorkContinuationMessageId(triggerMessage?.id);
   const laterFollowupBlocksIncrement =
-    hasLaterPersonFollowup &&
+    hasLaterAuthorityFollowup &&
     !latestIsWorkOrResumeDirective &&
     !(latestIsSteeringFollowup && completedRunHasWorkProgress);
   const admission = detectUnfinishedWorkAdmission(input.completedAssistantText, {

@@ -411,13 +411,23 @@ function stripScopedConstraintsAfterIncrementAssignment(text: string): string {
     .trim();
 }
 
+const SIBLING_OWNERSHIP_LEAVE_ALONE =
+  /(?:^|[.!?;—–-]\s*)(?:another|other|a\s+different|the\s+other|a\s+separate|a\s+sibling)\s+(?:worker|thread|agent|lane|person|dev|developer|engineer|team|session)\s+(?:takes?|owns?|handles?|has|is\s+(?:taking|owning|handling|doing|working\s+on)|will\s+(?:take|own|handle|do|work\s+on))[^.!?;—–\n]*(?:[;,:—–-]\s*|\s+so\s+)(?:please\s+)?(?:leave\s+(?:it|that|them)\s+(?:alone|be|as[- ]is|to\s+them)|(?:do\s+not|don't)\s+touch\s+(?:it|that|them))(?:\s*[.!?])?/giu;
+
+function stripSiblingOwnershipLeaveAlone(text: string): string {
+  const stripped = text.replace(SIBLING_OWNERSHIP_LEAVE_ALONE, " ").replaceAll(/\s+/gu, " ").trim();
+  return stripped.length > 0 ? stripped : text;
+}
+
 export function isStopOrPauseText(raw: string): boolean {
   const rawText = normalizeApostrophes(raw.trim());
   if (rawText.length === 0) return false;
   const pubStripped = stripPublicationHoldClauses(rawText);
   const baseText =
     pubStripped.hasPublicationHold && pubStripped.text.length > 0 ? pubStripped.text : rawText;
-  const text = stripScopedConstraintsAfterIncrementAssignment(stripFinishLineThenStop(baseText));
+  const text = stripSiblingOwnershipLeaveAlone(
+    stripScopedConstraintsAfterIncrementAssignment(stripFinishLineThenStop(baseText)),
+  );
   if (text.length === 0) return false;
   if (text.length <= 200 && STANDALONE_WAIT_OR_STOP.test(text)) return true;
   const stripped = text.replace(STOP_LEADING_FILLER, "");
@@ -709,8 +719,18 @@ const EXTERNAL_OWNERSHIP_OR_WAIT =
 const WAITING_FOR_NAMED_PERSON =
   /\b(?:[Ww]aiting\s+(?:on|for)|[Aa]waiting)\s+(?!(?:I|You|We|It|This|That|The|A|An|Now|Here|There|More|Any|Some|All|Further|Additional|Your|My|Our)\b)[A-Z][a-z]{1,24}\b/u;
 
-const SCHEDULED_OR_BACKGROUND_COMPLETION =
-  /\b(?:release\s+train|(?:\d{1,2}:\d{2}(?:\s*utc)?\s+)?train\s+(?:ships?|releases?|deploys?|builds?|runs?)|auto(?:matically)?\s+(?:ships?|releases?|deploys?|builds?|runs?|completes?|finishes?)|scheduled\s+(?:to\s+(?:ship|release|deploy|run|build|complete|finish)|release|job|train|cron|run)|every\s+\d+\s+(?:hours?|minutes?|days?)|in\s+the\s+background|background\s+(?:job|task|process|worker|render|export|build|sync)|will\s+(?:ship|release|deploy|complete|finish|render|export)\s+(?:automatically|on\s+schedule|at\s+\d{1,2}:\d{2}))\b/iu;
+const SCHEDULED_OR_BACKGROUND_COMPLETION = new RegExp(
+  [
+    "\\b(?:release\\s+train|(?:\\d{1,2}:\\d{2}(?:\\s*utc)?\\s+)?train\\s+(?:ships?|releases?|deploys?|builds?|runs?)|",
+    "auto(?:matically)?\\s+(?:ships?|releases?|deploys?|builds?|runs?|completes?|finishes?)|",
+    "scheduled\\s+(?:to\\s+(?:ship|release|deploy|run|build|complete|finish)|release|job|train|cron|run)|",
+    "(?:renders?|rendering|exports?|exporting|builds?|building|syncs?|syncing|runs?|running|processes?|processing|",
+    "completes?|completing|finishes?|finishing|happens?|happening|continues?|continuing)\\s+in\\s+the\\s+background|",
+    "background\\s+(?:job|task|process|worker|render|export|build|sync)|",
+    "will\\s+(?:ship|release|deploy|complete|finish|render|export)\\s+(?:automatically|on\\s+schedule|at\\s+\\d{1,2}:\\d{2}))\\b",
+  ].join(""),
+  "iu",
+);
 
 export const PUBLICATION_HOLD_PATTERN =
   /\b(?:publication\s+is\s+on\s+hold|remains?\s+unpublished|hold\s+publication|do\s+not\s+publish|don't\s+publish|unpublished)\b/iu;
@@ -797,8 +817,18 @@ export function replyAcknowledgesStopOrPause(cleanedReply: string): boolean {
 const NEGATED_STOP_WORD_PHRASE =
   /\b(?:do\s+not|don't|never|no\s+need\s+to|(?:do\s+not|don't)\s+need\s+to|without(?:\s+having)?\s+to)\s+(?:stop|pause|halt|hold(?:\s+off)?|wait|cancel|abort|freeze)\b/giu;
 
-const UNNEGATED_STOP_PAUSE_OR_HOLD_WORD =
-  /\b(?:stop(?:ping)?|paus(?:e|ing)|halt(?:ing)?|cancel(?:ing|ling)?|abort(?:ing)?|freez(?:e|ing)|suspend(?:ing)?|shelv(?:e|ing)|abandon(?:ing)?|postpon(?:e|ing)|defer(?:ring)?|on\s+hold|(?:a\s+)?hold\s+on|hold\s+(?:off|on(?!\s+(?:the\s+|this\s+|that\s+|a\s+|an\s+|each\s+|every\s+)?(?:(?:last|first|final|opening|closing|end|title|next|previous|current|same|still|freeze)\s+)?(?:frames?|shots?|clips?|scenes?|cards?|slides?|images?|stills?|beats?|notes?)\b)|it|this|that|everything|the\s+(?:work|task|increment|pr)))\b/iu;
+const UNNEGATED_STOP_PAUSE_OR_HOLD_WORD = new RegExp(
+  [
+    "\\b(?:stop(?:ping)?|paus(?:e|ing)|halt(?:ing)?|cancel(?:ing|ling)?|abort(?:ing)?|freez(?:e|ing)|",
+    "suspend(?:ing)?|shelv(?:e|ing)|abandon(?:ing)?|postpon(?:e|ing)|defer(?:ring)?|",
+    "(?:stopped|paused|halted|cancel(?:l)?ed|aborted|frozen|suspended|shelved|abandoned|postponed|deferred)",
+    "(?=\\s*(?:$|[.,!?;\u2014\u2013-](?=$|\\s|[\"')\\]])|\\b(?:this|the|that|it|everything|all|here|now|for\\s+(?:now|today|tonight))\\b))|",
+    "on\\s+hold|(?:a\\s+)?hold\\s+on|hold\\s+(?:off|on(?!\\s+(?:the\\s+|this\\s+|that\\s+|a\\s+|an\\s+|each\\s+|every\\s+)?",
+    "(?:(?:last|first|final|opening|closing|end|title|next|previous|current|same|still|freeze)\\s+)?",
+    "(?:frames?|shots?|clips?|scenes?|cards?|slides?|images?|stills?|beats?|notes?)\\b)|it|this|that|everything|the\\s+(?:work|task|increment|pr)))\\b",
+  ].join(""),
+  "iu",
+);
 
 export function hasUnnegatedStopPauseOrHoldWord(raw: string): boolean {
   const rawText = normalizeApostrophes(raw.trim());
@@ -817,6 +847,12 @@ const REVIEW_REPORT_CONTEXT =
 
 const BLOCKED_PRIOR_NEGATOR = /\b(?:not|no\s+longer|never|without\s+being|none|zero)\s*$/iu;
 
+const HARD_EXTERNAL_BLOCKER =
+  /\b(?:credits?\s+(?:ran\s+out|exhausted|depleted)|out\s+of\s+(?:credits?|quota|tokens?)|usage\s+limit|rate\s+limit(?:ed)?|quota\s+(?:exceeded|exhausted|reached)|service\s+(?:outage|unavailable|down)|api\s+(?:is\s+)?(?:down|unavailable|outage|unreachable)|network\s+(?:error|outage|unreachable)|blocked\s+(?:by|on)\b)/iu;
+
+const ACTIVE_FAILURE_CONTEXT =
+  /\b(?:failed|failing|error(?:ed)?|cannot|can't|couldn't|could\s+not|unable\s+to|blocked|stuck|stopped|halted|unfinished|incomplete|not\s+(?:ready|finished|done|complete)|returned\s+(?:401|403|404|429|500|502|503|504)|hit\s+(?:an?\s+)?(?:401|403|404|429|500|502|503|504)|got\s+(?:an?\s+)?(?:401|403|404|429|500|502|503|504)|threw\s+(?:401|403|404|429|500|502|503|504))\b/iu;
+
 function hasUnnegatedBlockedOrExternalFailure(cleaned: string): boolean {
   const sentences = cleaned
     .split(/(?<=[.!?])\s+|\n+/u)
@@ -825,7 +861,12 @@ function hasUnnegatedBlockedOrExternalFailure(cleaned: string): boolean {
   for (const sentence of sentences) {
     if (sentence.endsWith("?")) continue;
     if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) continue;
-    const match = BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.exec(sentence);
+    const hardMatch = HARD_EXTERNAL_BLOCKER.exec(sentence);
+    const match =
+      hardMatch ??
+      (ACTIVE_FAILURE_CONTEXT.test(sentence)
+        ? BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.exec(sentence)
+        : null);
     if (match === null) continue;
     const prefix = sentence.slice(0, match.index);
     if (BLOCKED_PRIOR_NEGATOR.test(prefix) || REPORTED_SOURCE_STATEMENT.test(prefix)) {
@@ -846,7 +887,6 @@ export function replyStatesExternalWaitOrOwnership(
     reportWaitReason(cleaned) !== null ||
     EXTERNAL_OWNERSHIP_OR_WAIT.test(cleaned) ||
     WAITING_FOR_NAMED_PERSON.test(cleaned) ||
-    SCHEDULED_OR_BACKGROUND_COMPLETION.test(cleaned) ||
     hasUnnegatedBlockedOrExternalFailure(cleaned)
   );
 }

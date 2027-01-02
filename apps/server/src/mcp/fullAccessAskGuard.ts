@@ -96,7 +96,10 @@ const ORDINARY_WINDOW_ACTION =
   /\b(?:minimize|minimise|hide|move|resize|reposition|restore|unminimize|arrange|tile|snap|bring\s+to\s+front|put\s+back|focus|activate|raise)\s+(?:(?:(?:and|or)\s+(?:minimize|minimise|hide|move|resize|reposition|restore|unminimize|close)|the|that|this|those|these|all|ordinary|open|background|preserved|running|other|active|current|front|preview|finder|desktop|app|browser|quicktime|vlc|safari|chrome|powerpoint|keynote|player|minimized|hidden)\s+){0,6}(?:windows?|finder|apps?|applications?|powerpoint|keynote|quicktime|preview|vlc|safari|chrome|browser|players?|desktop)\b/i;
 
 const ORDINARY_WINDOW_BLOCKER =
-  /\b(?:ordinary windows?|finder window|desktop windows?|background windows?|preserved [\w -]{1,40} window|window occupies the screen|(?:finder|opening|browse|browsing|inspecting)\b[^.!?\n]{0,40}\.ds_store|writes?\s+\.ds_store)\b/i;
+  /\b(?:ordinary windows?|finder window|desktop windows?|background windows?|preserved [\w -]{1,40} window|window (?:occupies|covers|blocks|obscures|overlaps) the (?:screen|app|window|view|preview|browser|editor|desktop)|(?:finder|opening|browse|browsing|inspecting)\b[^.!?\n]{0,40}\.ds_store|writes?\s+\.ds_store)\b/i;
+
+const ORDINARY_WINDOW_PRONOUN_ACTION =
+  /\b(?:minimize|minimise|hide|move|resize|reposition|restore|unminimize|focus|activate|raise)\s+(?:it|them)\b/i;
 
 const ORDINARY_OPEN_OR_SWITCH =
   /\b(?:open|switch\s+to|launch)\b[^.!?\n]{0,80}\b(?:finder|powerpoint|keynote|quicktime|preview|vlc|player|video|recording|file|folder|window|ordinary app)\b/i;
@@ -105,9 +108,38 @@ const AGENT_WRITTEN_GATE =
   /\b(?:(?:the|delegated|coordinator(?:'s)?|worker)\s+brief\s+(?:forbids|prohibits|blocks|stops|forbade|prohibited|has\s+(?:a\s+)?hard\s+stop|says\s+(?:not\s+to|to\s+(?:stop|halt|block|wait|avoid|preserve|keep\b[^.!?\n]{0,40}\bout))|requires\s+(?:stopping|halting|waiting|approval|confirmation))|blocked at gate \d+|gate \d+\b[^.!?\n]{0,60}\b(?:block|stop|fail|wait|preserve|occup)|hard stop\b[^.!?\n]{0,60}\b(?:brief|gate|window|script|check))\b/i;
 
 const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
-  /\b(?:merge\s+and\s+ship(?:\s+(?:it|now|this(?:\s+(?:pr|pull request|branch|fix|commit))?|the\s+(?:pr|pull request|branch|fix|commit)))?(?=\s*(?:$|[?!.,;]))|merge\s+(?:it(?:\s+now)?|now)(?=\s*(?:$|[?!.,;]))|merge\b[^.!?\n]{0,60}\b(?:(?:pr|pull request)(?:\s*#?\d+)?|(?:this|the)\s+(?:(?:[a-z0-9_-]+\s+){0,3}(?:(?:pr|pull request)(?:\s*#?\d+)?|branch|commit|fix)|change))(?:\s+(?:now(?:\s+that\s+(?:(?:all|the|every)\s+)?(?:required\s+)?(?:ci|checks?|tests?|build|reviews?|it)\s+(?:(?:is|are|have|has)\s+)?(?:green|passing|passed|clean|ready|approved))?|into\s+[a-z0-9_./-]+|to\s+release\s+the\s+fix|via\s+squash|using\s+squash|with\s+squash))?(?=\s*(?:$|[?!.,;]))|ship\b[^.!?\n]{0,40}\b(?:(?:pr|pull request)(?:\s*#?\d+)?|(?:this|the)\s+(?:(?:[a-z0-9_-]+\s+){0,3}(?:(?:pr|pull request)(?:\s*#?\d+)?|branch|commit|fix)|change))(?:\s+now)?(?=\s*(?:$|[?!.,;])))/i,
+  new RegExp(
+    [
+      "\\b(?:merge\\s+and\\s+ship(?:\\s+(?:it|now|this(?:\\s+(?:pr|pull request|branch|fix|commit))?|",
+      "the\\s+(?:pr|pull request|branch|fix|commit)))?(?=\\s*(?:$|[?!.,;]))|",
+      "(?:ok(?:ay)?\\s+to|ready\\s+to|(?:should|may|can|shall)\\s+(?:i|we)|approve)\\s+merg(?:e|ing)(?=\\s*(?:$|[?!.,;]))|",
+      "merg(?:e|ing)\\s+(?:it(?:\\s+now)?|now)(?=\\s*(?:$|[?!.,;]))|",
+      "merg(?:e|ing)\\b[^.!?\\n]{0,60}\\b(?:(?:pr|pull request)(?:\\s*#?\\d+)?|",
+      "(?:this|the)\\s+(?:(?:[a-z0-9_-]+\\s+){0,3}(?:(?:pr|pull request)(?:\\s*#?\\d+)?|branch|commit|fix)|change))",
+      "(?:\\s+(?:now(?:\\s+that\\s+(?:(?:all|the|every)\\s+)?(?:required\\s+)?(?:ci|checks?|tests?|build|reviews?|it)\\s+",
+      "(?:(?:is|are|have|has)\\s+)?(?:green|passing|passed|clean|ready|approved))?|",
+      "(?:into|to)\\s+(?!(?:prod(?:uction)?|staging|live|customers?|users?|clients?|upstream|external|public)\\b)[a-z0-9_./-]+|",
+      "(?:once|after|when)\\s+(?:(?:all|the|every)\\s+)?(?:required\\s+)?(?:ci|checks?|tests?|build|reviews?|re-?reviews?|it)\\s+",
+      "(?:(?:is|are|have|has)\\s+)?(?:passes?|passed|passing|green|clean|ready|approved|completes?|completed|finishes?|finished)|",
+      "to\\s+release\\s+the\\s+fix|via\\s+squash|using\\s+squash|with\\s+squash)){0,2}(?=\\s*(?:$|[?!.,;]))|",
+      "ship\\b[^.!?\\n]{0,40}\\b(?:(?:pr|pull request)(?:\\s*#?\\d+)?|",
+      "(?:this|the)\\s+(?:(?:[a-z0-9_-]+\\s+){0,3}(?:(?:pr|pull request)(?:\\s*#?\\d+)?|branch|commit|fix)|change))",
+      "(?:\\s+now)?(?=\\s*(?:$|[?!.,;])))",
+    ].join(""),
+    "i",
+  ),
   /\b(?:(?:code|pr|pull request|adversarial|cross[- ]?family|independent|final|another|second|third|fourth|fifth|\d+(?:st|nd|rd|th)|one\s+more|extra|confirmation)\s+review(?!\s+(?:passed|succeeded|finished|completed|is\s+green)\b)|re-?review|review\s+(?:round|cap|pass)|round\s+\d+\b[^.!?\n]{0,30}\breview|run\s+(?:a\s+|the\s+|another\s+|one\s+more\s+)?review)\b/i,
-  /\b(?:re-?scan|re-?run|retry|run|execute)\b[^.!?\n]{0,60}\b(?:tests?|suite|checks?|ci|lint|build(?:[- ]+and[- ]+test)?|typecheck|skills?|verification|verify|pass|preflight|npm\s+test|pnpm\s+test|vitest|pytest)\b(?![^.!?\n]{0,40}\b(?:against|on|targeting)\s+(?:(?:the|a|an|this|that|our|their)\s+)?(?:customer|client|partner|external|public|live|prod(?:uction)?|staging|third[- ]party)(?:\s+[a-z0-9_-]+){0,2}\b)/i,
+  new RegExp(
+    [
+      "\\b(?:re-?scan|re-?run|retry|run|execute)\\b",
+      "(?![^.!?\\n]{0,40}\\bload\\s+test(?:s|\\s+suite)?\\b[^.!?\\n]{0,40}\\b(?:against|on|targeting)\\s+",
+      "(?:(?:the|a|an|this|that|our|their)\\s+)?(?!local(?:host)?\\b|dev\\b|test\\b|mock\\b)[a-z0-9_-]+)",
+      "[^.!?\\n]{0,60}\\b(?:tests?|suite|checks?|ci|lint|build(?:[- ]+and[- ]+test)?|typecheck|skills?|verification|verify|pass|preflight|npm\\s+test|pnpm\\s+test|vitest|pytest)\\b",
+      "(?![^.!?\\n]{0,40}\\b(?:against|on|targeting)\\s+(?:(?:the|a|an|this|that|our|their)\\s+)?",
+      "(?:customer|client|partner|external|public|live|prod(?:uction)?|staging|third[- ]party)(?:\\s+[a-z0-9_-]+){0,2}\\b)",
+    ].join(""),
+    "i",
+  ),
   /\b(?:git\s+(?:commit|push|branch|checkout|rebase|tag|config)|commit\b[^.!?\n]{0,40}\b(?:changes|files|work|branch)|create\s+(?:a\s+)?branch|push(?:ing)?\s+(?:(?:the|this|these|my|our)\s+)?(?:branch|changes|commits?|work)\b(?![^.!?\n]{0,30}\bto\s+(?:(?:the|a|an|this|that|our|my)\s+)?(?:prod(?:uction)?|staging|live|customers?|users?|clients?|subscribers?|npm|pypi|(?:public|upstream|external|open[- ]source)\s+(?:repo(?:sitory)?|remote|fork|mirror|branch|github)|upstream)\b)|open\s+(?:a\s+)?(?:pr|pull request)(?![^.!?\n]{0,40}\b(?:to|on|in|against|for)\s+(?:(?:the|an?)\s+)?(?:upstream|external|public|open[- ]source|third[- ]party|client|customer|partner|(?:[a-z0-9_-]+\s+)?(?:repo|repository|project|fork))\b)|post(?:ing)?\s+(?:(?:a|the|this)\s+)?(?:comment\s+|update\s+)?(?:to|on)\s+(?:(?:the|this)\s+)?(?:pr|pull\s+request)\b|author\s+email)\b/i,
   /\binstall(?:ing)?\b[^.!?\n]{0,60}\b(?:locked\s+)?(?:dependencies|deps|packages|node_modules|lockfile)\b/i,
   /\bclean(?:ing)?\s+up\s+(?:the\s+)?(?:temp|temporary)\s+files?\b/i,
@@ -118,7 +150,7 @@ const LEADING_STEP_FRAMING =
   /^(?:(?:should|may|can|shall|would|could)\s+(?:i|we)\s+|(?:do\s+you\s+want\s+me\s+to|would\s+you\s+like\s+(?:me|us)\s+to|want\s+me\s+to|ok(?:ay)?\s+to|ready\s+to|please|just|also|then|now|i(?:'ll|\s+will)|we(?:'ll|\s+will))\s+)*/iu;
 
 const STATUS_OR_CONDITION_CLAUSE =
-  /^(?:(?:if|when|since|now\s+that)\s+)?(?:(?:all|both|the|every|our|this|these|remaining)\s+)?(?:(?:\d+(?:\/\d+)?\s+)?(?:ci|checks?|tests?|test\s+suites?|suites?|files?|packages?|build|lint|typecheck|verification|pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|reviews?|findings?|issues?|fixes?|blockers?|work|tasks?|changes?|everything|it)\s+(?:(?:is|are|was|were|have|has|had|looks?|look|came\s+back)\s+)?(?:passed|passing|green|clean|ready|fixed|resolved|done|complete|completed|finished|clear|good|verified)(?:\s+(?:green|clean|ready|fixed|resolved|done|complete|completed|finished|passing|passed|verified|to\s+(?:merge|review|ship|continue|proceed|go)))?|ready\s+(?:for|to)\s+(?:review|re-?review|merge|tests?|checks?|ci|verification|continue|proceed)|no\s+(?:open\s+)?(?:findings?|issues?|errors?|failures?|blockers?)|(?:the\s+)?review(?:er)?s?\s+approved(?:\s+(?:it|this|the\s+(?:pr|pull\s+request)))?)\s*[.!?]*$/iu;
+  /^(?:(?:if|when|since|now\s+that)\s+)?(?:(?:all|both|the|every|our|this|these|remaining)\s+)?(?:(?:\d+(?:\/\d+)?\s+)?(?:ci|checks?|tests?|test\s+suites?|suites?|files?|packages?|build|lint|typecheck|verification|pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|reviews?|findings?|issues?|fixes?|blockers?|work|tasks?|changes?|everything|it)\s+(?:(?:is|are|was|were|have|has|had|looks?|look|came\s+back)\s+)?(?:passes|passed|passing|succeeds|succeeded|completes|finishes|green|clean|ready|fixed|resolved|done|complete|completed|finished|clear|good|verified)(?:\s+(?:green|clean|ready|fixed|resolved|done|complete|completed|finished|passing|passed|verified|to\s+(?:merge|review|ship|continue|proceed|go)))?|ready\s+(?:for|to)\s+(?:review|re-?review|merge|tests?|checks?|ci|verification|continue|proceed)|no\s+(?:open\s+)?(?:findings?|issues?|errors?|failures?|blockers?)|(?:the\s+)?review(?:er)?s?\s+approved(?:\s+(?:it|this|the\s+(?:pr|pull\s+request)))?)\s*[.!?]*$/iu;
 
 const ROUTINE_CONTINUATION_STEP =
   /^(?:(?:merge|merging|squash|squashing|commit|committing|push|pushing|pull|rebase|rebasing|checkout|stage|add|run|re-?run|re-?scan|retry|retrying|verify|verifying|check|lint|linting|typecheck|format|build|building|test|tests|testing|review|reviewing|re-?review|continue|continuing|resume|resuming|proceed|start|begin|close|closing|complete|completing|finish|finishing)(?:\s+(?:and\s+)?(?:test|tests|lint|typecheck|format|build|push|commit|merge|squash|rebase|verify|review|close|complete|finish|it|them|now))?|(?:the\s+|this\s+|these\s+|all\s+|my\s+|our\s+|another\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|test\s+suite|suite|checks?|ci|lint|typecheck|format|build|preflight|verification|review|re-?review|increment(?:\s+\d{4})?|\d{4}-[a-z0-9-]+|task|plan|work|deps|dependencies|lockfile)|(?:commit|push|merge|run|re-?run|verify|open|close|complete)\s+(?:the\s+|this\s+|a\s+)?(?:pr(?:\s*#?\d+)?|pull\s+request(?:\s*#?\d+)?|branch|changes?|commits?|fix|fixes|tests?|checks?|lint|typecheck|build|review|increment(?:\s+\d{4})?))(?:\s+now)?$/iu;
@@ -162,6 +194,9 @@ const VERIFIED_DUPLICATE =
   /\b(?:matching checksum|same checksum|verified (?:backup|copy)|second copy|duplicate (?:files?|backups?|copies)|already backed up|identical copy)\b/i;
 const UNVERIFIED_DUPLICATE =
   /\b(?:not\s+(?:yet\s+)?verified|haven't\s+(?:yet\s+)?verified|have\s+not\s+(?:yet\s+)?verified|unverified|haven't\s+checked\s+(?:the\s+)?checksum|have\s+not\s+checked\s+(?:the\s+)?checksum|not\s+sure\s+if\s+(?:they(?:'re|\s+are)|it(?:'s|\s+is))\s+(?:identical|backed\s+up|duplicate))\b/i;
+
+const DELETES_BOTH_OR_ORIGINAL =
+  /\b(?:delete|remove|clean ?up|prune|purge)\b[^.!?\n]{0,60}\b(?:both\s+copies|all\s+copies|and\s+(?:the\s+)?original(?:s|\s+\w+))\b/i;
 
 const MARKDOWN_LINK = /!?\[([^\]\n]{1,240})\]\([^)\n]+\)/gu;
 const INLINE_CODE_SPAN = /`([^`\n]+)`/gu;
@@ -343,8 +378,18 @@ const FAILING_CI_OR_CONFLICT_STATUS =
 const SCOPE_OR_PRODUCT_DECISION_QUALIFIER =
   /\b(?:without\s+(?:the\s+|a\s+|an\s+|any\s+|implementing|finishing|completing|fixing|adding|passing|verifying|running|waiting\s+for\s+(?!my\s+approval\b))|even\s+though|despite\b|(?:is|are|was|were|still)\s+(?:(?:not|never)\s+(?:met|satisfied|done|finished|complete|completed|implemented|verified|passing|built|covered|tested)|unmet|incomplete|unfinished|missing|broken|failing|skipped)|never\s+(?:implemented|met|satisfied|finished|completed|verified|built|tested)|(?:ac-\d+|t-\d+|task\s+\d+|requirement\s+\d+|acceptance\s+criteri(?:on|a))[^.!?;,\n]{0,40}\b(?:unmet|never|not\s+(?:met|satisfied|done|finished|complete|completed|implemented|verified|passing|yet)|missing|incomplete|unfinished|skipped|unimplemented|unverified|failing|broken)|(?:unmet|missing|incomplete|unfinished|skipped|unimplemented|unverified|open|pending)[^.!?;,\n]{0,40}\b(?:ac-\d+|t-\d+|task\s+\d+|acs?|acceptance\s+criteri(?:on|a)|requirements?|tasks?|specs?|parts?|platforms?|features?)|(?:drops?|dropping|removes?|removing|cuts?|cutting|deprecates?|deprecating|disables?|disabling|breaks?|breaking|reverts?|reverting)\s+(?:[a-z0-9_-]+\s+){0,3}(?:support|compat(?:ibility)?|feature|platform|ios|android|windows|macos|linux|web|api|endpoint|tier|plan|access)|(?:tasks?|steps?|items?|acs?|requirements?|work)\s+(?:is|are)\s+(?:left|remaining|still\s+open|open|pending)|(?:t-\d+|task\s+\d+|ac-\d+)\s+(?:is|are)\s+(?:still\s+)?(?:open|pending|left|remaining|incomplete|unfinished)|(?:verification|verify|tests?|checks?|ci|build|lint|typecheck)\s+(?:did\s+not|didn't|has\s+not|hasn't|have\s+not|haven't)\s+pass(?:ed)?|(?:raises?|raising|increases?|increasing|changes?|changing|lowers?|lowering|sets?|setting)\s+(?:the\s+|our\s+)?(?:prices?|pricing|fees?|rates?|cost|costs|limits?|quotas?|caps?))\b/i;
 
-const KNOWN_HARMLESS_RERUN_CONTEXT =
-  /^(?:(?:the\s+)?(?:review\s+)?cap\s+of\s+\d+\s+(?:is|was|has\s+been)\s+reached|round\s+(?:one|two|three|four|five|\d+)\s+found\s+(?:a\s+|an\s+|one\s+|two\s+|three\s+|\d+\s+)?(?:minor\s+|medium\s+|low\s+)?(?:issues?|findings?|nits?)|(?:one|a|\d+)\s+tests?\s+(?:failed|errored)\s+(?:from|due\s+to|with)\s+(?:a\s+)?(?:timeout|flake|flaky))\s*[.!]*$/i;
+const KNOWN_HARMLESS_RERUN_CONTEXT = new RegExp(
+  [
+    "^(?:(?:the\\s+)?(?:review\\s+)?cap\\s+of\\s+\\d+\\s+(?:is|was|has\\s+been)\\s+reached|",
+    "round\\s+(?:one|two|three|four|five|\\d+)\\s+found\\s+(?:a\\s+|an\\s+|one\\s+|two\\s+|three\\s+|\\d+\\s+)?",
+    "(?:minor\\s+|medium\\s+|low\\s+)?(?:issues?|findings?|nits?)|",
+    "(?:one|a|\\d+)\\s+tests?\\s+(?:failed|errored)\\s+(?:from|due\\s+to|with)\\s+(?:a\\s+)?(?:timeout|flake|flaky)|",
+    "(?:the\\s+)?(?:build|ci|tests?|test\\s+suite|suite|checks?|lint|typecheck|verification|verify|job|step|run|install|command)\\s+",
+    "(?:failed|errored|timed\\s+out|flaked)(?:\\s+(?:once|again|(?:with|from|due\\s+to)\\s+(?:a\\s+)?",
+    "(?:timeout|flake|flaky|transient\\s+error|network\\s+glitch)))?)\\s*[.!]*$",
+  ].join(""),
+  "i",
+);
 
 function sentenceAsksForProcessStep(
   questionOnly: string,
@@ -354,7 +399,7 @@ function sentenceAsksForProcessStep(
 ): boolean {
   if (
     FAILING_CI_OR_CONFLICT_STATUS.test(combinedQuestionText) &&
-    /\b(?:merge|squash|ship)\b/i.test(questionOnly)
+    /\b(?:merg(?:e|ing)|squash|ship)\b/i.test(questionOnly)
   ) {
     return false;
   }
@@ -371,7 +416,7 @@ function sentenceAsksForProcessStep(
   // narrow harmless review/test-rerun context. Any unrecognized sentence
   // (e.g. a hold, unfinished work, or user-impacting caveat) keeps the card.
   const hasMergeShipOrCloseVerb =
-    /\b(?:merge|squash|ship|close|complete|delete|remove|push)\b/i.test(questionOnly);
+    /\b(?:merg(?:e|ing)|squash|ship|close|complete|delete|remove|push)\b/i.test(questionOnly);
   for (const sentence of sentences) {
     if (GENERIC_PERMISSION_FOLLOWUP.test(sentence)) continue;
     if (BARE_SHIP_IT_SENTENCE.test(sentence)) continue;
@@ -458,7 +503,10 @@ function allStepsAreRoutineComputerUse(
       if (STEP_DESTRUCTIVE_OR_EXTERNAL_EFFECT.test(step)) {
         return false;
       }
-      if (isComputerUseStep(step)) {
+      if (
+        isComputerUseStep(step) ||
+        (computerUseTargetCount > 0 && ORDINARY_WINDOW_PRONOUN_ACTION.test(step))
+      ) {
         computerUseTargetCount += 1;
         continue;
       }
@@ -533,7 +581,8 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
     hasFraming &&
     DELETE_VERB.test(questionOnly) &&
     VERIFIED_DUPLICATE.test(combinedQuestionText) &&
-    !UNVERIFIED_DUPLICATE.test(combinedQuestionText)
+    !UNVERIFIED_DUPLICATE.test(combinedQuestionText) &&
+    !DELETES_BOTH_OR_ORIGINAL.test(questionOnly)
   ) {
     return refusalMessage(
       "verified_duplicate_cleanup",
