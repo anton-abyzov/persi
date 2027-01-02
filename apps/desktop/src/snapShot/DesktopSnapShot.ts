@@ -27,6 +27,7 @@ import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -116,6 +117,25 @@ const MAC_PERMISSION_MESSAGES = new Set([
   MAC_BOTH_PERMISSIONS_MESSAGE,
 ]);
 
+// Stated in docs/user/snap-shot.md.
+const WAITING_CAPTURE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1_000;
+// An empty file beside a capture: the person closed its offer, so it may expire.
+const OFFERED_SUFFIX = ".offered";
+// Disks store file times in steps of up to 2 seconds.
+const FILE_TIME_STEP_MS = 2_000;
+// Written into that file by Attach before it is removed. Only an empty one counts.
+const OFFER_WITHDRAWN = "attached";
+const SAVED_CAPTURE_SUFFIXES = [".json", ".png", OFFERED_SUFFIX] as const;
+const CAPTURE_FILE_SUFFIXES = [...SAVED_CAPTURE_SUFFIXES, ".tmp.png", ".json.tmp"] as const;
+const CAPTURE_FILE_PATTERN = /^([a-f0-9-]+)(?:\.png|\.tmp\.png|\.json|\.json\.tmp|\.offered)$/i;
+
+/**
+ * Held by everything that deletes expired captures, from the age check to the deletion, and by a
+ * window's listing until it has claimed what it read. So no cleanup can delete a capture that a
+ * window is being given. Nothing may wait for the person while holding it.
+ */
+export const captureCleanupLock = Semaphore.makeUnsafe(1);
+
 const decodePendingCapture = Schema.decodeUnknownEffect(DesktopPendingSnapShot);
 
 const PendingCaptureJson = Schema.fromJsonString(DesktopPendingSnapShot);
@@ -123,6 +143,7 @@ const decodePendingCaptureJson = Schema.decodeEffect(PendingCaptureJson);
 const encodePendingCaptureJson = Schema.encodeEffect(PendingCaptureJson);
 const DesktopSnapShotOperation = Schema.Literals([
   "list-pending",
+  "mark-offered",
   "read",
   "acknowledge",
   "unsupported",
@@ -144,6 +165,8 @@ export class DesktopSnapShotError extends Schema.TaggedError<DesktopSnapShotErro
     switch (this.operation) {
       case "list-pending":
         return "Could not list pending snapshots.";
+      case "mark-offered":
+        return "Could not note that the snapshot was offered.";
       case "read":
         return "Could not read the snapshot.";
       case "acknowledge":
@@ -200,10 +223,13 @@ export class DesktopSnapShot extends Context.Service<
     ) => Effect.Effect<void>;
     /** Capture the foreground window in place, including Persi itself. */
     readonly capture: Effect.Effect<void, DesktopSnapShotError>;
+    /** Deletes expired captures first: run it, and claim its results, under `captureCleanupLock`. */
     readonly listPending: Effect.Effect<
       ReadonlyArray<DesktopPendingSnapShot>,
       DesktopSnapShotError
     >;
+    /** Notes on disk that the person closed the offer of this capture. */
+    readonly markOffered: (id: string) => Effect.Effect<void, DesktopSnapShotError>;
     readonly read: (id: string) => Effect.Effect<DesktopSnapShotValue, DesktopSnapShotError>;
     readonly setAnimationDestination: (
       id: string,
@@ -416,6 +442,7 @@ async function captureSource({
   hyprlandCapturePaths,
   accessibilityProcessPool,
   regionSnapShotPool,
+  destinationWindow,
   prepareReveal,
   onLinuxFeedback,
 }: {
@@ -431,6 +458,8 @@ async function captureSource({
   hyprlandCapturePaths: HyprlandCapturePaths;
   accessibilityProcessPool: AccessibilityProcessPool;
   regionSnapShotPool: RegionSnapShotPool;
+  /** The window that asked for the capture; none when no app window is open. */
+  destinationWindow: Electron.BrowserWindow | undefined;
   prepareReveal: () => Promise<void>;
   onLinuxFeedback: (feedback: LinuxCaptureFeedback) => void;
 }) {
@@ -438,9 +467,6 @@ async function captureSource({
   let linuxWindow: LinuxWindowMetadata | undefined;
   let linuxFeedback: LinuxCaptureFeedback | undefined;
   let linuxActivationFailure: { readonly cause: unknown } | undefined;
-  const destinationWindow =
-    Electron.BrowserWindow.getFocusedWindow() ??
-    Electron.BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());
   const destinationWindowBounds = destinationWindow?.getBounds();
   {
     const revealPreparation =
@@ -730,6 +756,13 @@ export const make = Effect.gen(function* () {
   });
   const snapshotMutex = yield* Semaphore.make(1);
   const configurationMutex = yield* Semaphore.make(1);
+  // Held while a mark is written and while capture files are removed, so neither can land in
+  // the middle of the other.
+  const captureFilesMutex = yield* Semaphore.make(1);
+  // Captures the person chose to attach in this run. An earlier offer no longer counts for them.
+  const attachingIds = new Set<string>();
+  /** The latest time seen on a mark that Attach tried to withdraw: the disk may still have it. */
+  const markTimes = new Map<string, number>();
   const context = yield* Effect.context<
     DesktopEnvironment.DesktopEnvironment | DesktopWindow.DesktopWindow
   >();
@@ -852,14 +885,170 @@ export const make = Effect.gen(function* () {
       Effect.andThen(emit({ type: "failed" })),
     );
 
+  /** Image and text go together: one that cannot be deleted never keeps the other. */
+  const removeCaptureFiles = Effect.fn("desktop.snapShot.removeCaptureFiles")(function* (
+    id: string,
+    suffixes: ReadonlyArray<string>,
+  ) {
+    const results = yield* Effect.forEach(
+      suffixes,
+      (suffix) =>
+        Effect.exit(fileSystem.remove(path.join(captureDirectory, id + suffix), { force: true })),
+      { concurrency: "unbounded" },
+    );
+    for (const result of results) yield* result;
+  }, captureFilesMutex.withPermits(1));
+
+  const captureFileNames = fileSystem.readDirectory(captureDirectory).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        cause.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.fail(cause),
+    }),
+  );
+
+  /** Whether a window can list this capture. One that cannot be read right now still counts. */
+  const canBeListed = Effect.fn("desktop.snapShot.canBeListed")(function* (
+    id: string,
+    files: ReadonlyArray<string>,
+  ) {
+    if (!files.includes(`${id}.json`)) return false;
+    const text = yield* fileSystem
+      .readFileString(path.join(captureDirectory, `${id}.json`))
+      .pipe(Effect.option);
+    if (Option.isNone(text)) return true;
+    return Option.isSome(yield* decodePendingCaptureJson(text.value).pipe(Effect.option));
+  });
+
+  /**
+   * Deletes captures that waited longer than the limit, including the leftovers of an
+   * interrupted save that no window can list. Returns the names that remain.
+   *
+   * One that can be listed goes only after the person closed its offer, in any run: until then
+   * nothing shows that they know about it.
+   *
+   * A capture that a window asked for or took over in this run never expires, not even once
+   * that window has closed: the main window must still get to offer it.
+   */
+  const removeExpiredCaptures = Effect.fn("desktop.snapShot.removeExpiredCaptures")(function* (
+    names: ReadonlyArray<string>,
+  ) {
+    const cutoff = (yield* Clock.currentTimeMillis) - WAITING_CAPTURE_MAX_AGE_MS;
+    const captures = new Map<string, string[]>();
+    for (const name of names) {
+      const id = CAPTURE_FILE_PATTERN.exec(name)?.[1];
+      if (id) captures.set(id, [...(captures.get(id) ?? []), name]);
+    }
+    const expired = new Set<string>();
+    for (const [id, files] of captures) {
+      let offeredAt = -Infinity;
+      let withdrawn = false;
+      const savedAt: number[] = [];
+      for (const name of files) {
+        // A file whose time cannot be read counts as fresh.
+        const info = yield* fileSystem
+          .stat(path.join(captureDirectory, name))
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const time = info ? (Option.getOrUndefined(info.mtime)?.getTime() ?? Infinity) : Infinity;
+        if (name === id + OFFERED_SUFFIX) {
+          offeredAt = time;
+          withdrawn = Number(info?.size) > 0;
+        } else savedAt.push(time);
+      }
+      // Every file must be old: a fresh one means the capture is still being saved.
+      // The time of the mark says nothing about the capture, unless the mark is all that is left.
+      const times = savedAt.length > 0 ? savedAt : [offeredAt];
+      if (!times.every((time) => time < cutoff)) continue;
+      // Attach renews the files, so a mark older than they are is from before it.
+      const offered =
+        !withdrawn && Number.isFinite(offeredAt) && savedAt.every((time) => time < offeredAt);
+      if (!offered && (yield* canBeListed(id, files))) continue;
+      // Last thing before the deletion: a window may have claimed it during the age check.
+      if (Option.isSome(yield* desktopWindow.snapShotOwner(id))) continue;
+      for (const name of files) expired.add(name);
+      yield* removeCaptureFiles(id, CAPTURE_FILE_SUFFIXES).pipe(
+        Effect.catch((cause) => Effect.logWarning("Could not remove an expired snapshot", cause)),
+      );
+    }
+    return names.filter((name) => !expired.has(name));
+  });
+
+  /** Forces a file's content and time to the disk, with `text` written into it first. */
+  const storeFile = (file: string, text?: string) =>
+    Effect.scoped(
+      // Never creates the file. Windows only flushes a file that is open for writing.
+      fileSystem.open(file, { flag: "r+" }).pipe(
+        Effect.tap((opened) =>
+          text === undefined ? Effect.void : opened.writeAll(new TextEncoder().encode(text)),
+        ),
+        Effect.flatMap((opened) => opened.sync),
+      ),
+    );
+
+  const readTime = (file: string) =>
+    fileSystem.stat(file).pipe(
+      Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
+      Effect.orElseSucceed(() => undefined),
+    );
+
+  /**
+   * Gives a file this time, but never an earlier one than it has. After the clock moved back, the
+   * later time is what shows a next run how the file compares with an old mark on the disk.
+   */
+  const renewTime = Effect.fnUntraced(function* (file: string, at: number) {
+    const time = DateTime.toDate(DateTime.makeUnsafe(Math.max(at, (yield* readTime(file)) ?? 0)));
+    yield* fileSystem.utimes(file, time, time);
+  });
+
+  /**
+   * Attach uses up the earlier offer and restarts the 7 days: if Persi quits or the power goes
+   * before the attachment is saved, the capture needs a new offer. One of these must have reached
+   * the disk, or this fails, because a later run could delete an accepted capture:
+   * - there is no mark;
+   * - the mark has text in it. It is removed only then, so if a power cut undoes the removal, the
+   *   mark comes back with its text and does not count;
+   * - a capture file is newer than the mark, also after the clock moved back.
+   */
+  const withdrawOffer = Effect.fn("desktop.snapShot.withdrawOffer")(function* (id: string) {
+    const mark = path.join(captureDirectory, id + OFFERED_SUFFIX);
+    const files = [".json", ".png"].map((suffix) => path.join(captureDirectory, id + suffix));
+    const now = yield* Clock.currentTimeMillis;
+    // Before the write below: that gives the mark an earlier time if the clock moved back.
+    const timeOnDisk = Math.max(markTimes.get(id) ?? 0, (yield* readTime(mark)) ?? 0);
+    if (timeOnDisk > 0) markTimes.set(id, timeOnDisk);
+    // Also before it: if Persi is killed during that write, the next run still sees that time.
+    const renewed = timeOnDisk > now ? timeOnDisk + FILE_TIME_STEP_MS : now;
+    yield* Effect.forEach(files, (file) => renewTime(file, renewed).pipe(Effect.ignore));
+    const withdrawn = yield* storeFile(mark, OFFER_WITHDRAWN).pipe(
+      Effect.catch((cause) =>
+        cause.reason._tag === "NotFound" ? Effect.void : Effect.fail(cause),
+      ),
+      Effect.exit,
+    );
+    if (Exit.isSuccess(withdrawn)) {
+      yield* fileSystem.remove(mark, { force: true }).pipe(Effect.ignore);
+      return;
+    }
+    // The mark stays, whatever it holds now: after a power cut it may be empty again, with the
+    // time it had before.
+    const timeNow = yield* readTime(mark);
+    if (timeNow === undefined || timeOnDisk === 0) return yield* withdrawn;
+    const markedAt = Math.max(timeOnDisk, timeNow);
+    const newer = yield* Effect.forEach(files, (file) =>
+      renewTime(file, Math.max(now, markedAt + FILE_TIME_STEP_MS)).pipe(
+        Effect.andThen(storeFile(file)),
+        // Read back: the disk may store a coarser time.
+        Effect.andThen(readTime(file)),
+        Effect.map((stored) => (stored ?? 0) > markedAt),
+        Effect.orElseSucceed(() => false),
+      ),
+    );
+    if (!newer.includes(true)) return yield* withdrawn;
+  }, captureFilesMutex.withPermits(1));
+
   const discardCapture = Effect.fn("desktop.snapShot.discardCapture")(function* (id: string) {
     closeLinuxFeedback(id);
     transition.dismiss(id);
-    yield* Effect.forEach(
-      [`${id}.png`, `${id}.tmp.png`, `${id}.json`, `${id}.json.tmp`],
-      (name) => fileSystem.remove(path.join(captureDirectory, name), { force: true }),
-      { concurrency: "unbounded", discard: true },
-    ).pipe(Effect.ignore);
+    yield* removeCaptureFiles(id, CAPTURE_FILE_SUFFIXES).pipe(Effect.ignore);
   });
 
   const prepareCapture = Effect.fn("desktop.snapShot.prepareCapture")(function* (
@@ -880,6 +1069,7 @@ export const make = Effect.gen(function* () {
       transition.dispose();
       yield* fileSystem.makeDirectory(captureDirectory, { recursive: true });
       yield* emit({ type: "requested", id: id as DesktopSnapShotId });
+      const owner = Option.getOrUndefined(yield* desktopWindow.snapShotOwner(id));
       const snapshot = yield* Effect.tryPromise({
         try: () =>
           captureSource({
@@ -895,6 +1085,7 @@ export const make = Effect.gen(function* () {
             hyprlandCapturePaths,
             accessibilityProcessPool,
             regionSnapShotPool,
+            destinationWindow: owner?.isDestroyed() ? undefined : owner,
             prepareReveal: () => runPromise(desktopWindow.prepareCaptureReveal),
             onLinuxFeedback: (feedback) => {
               linuxFeedback = { id, feedback };
@@ -912,7 +1103,7 @@ export const make = Effect.gen(function* () {
       if (snapshot.animationStarted) {
         yield* emit({ type: "started", id: id as DesktopSnapShotId });
       } else if (!snapshot.capturedOwnWindow) {
-        yield* desktopWindow.activate.pipe(Effect.ignoreCause);
+        yield* desktopWindow.revealSnapShotWindow(id).pipe(Effect.ignoreCause);
       }
       return { id, capturedAt, ...snapshot };
     }).pipe(Effect.mapError((cause) => captureFailure(cause, id)));
@@ -1542,6 +1733,14 @@ export const make = Effect.gen(function* () {
           ),
         ),
         Effect.ignore,
+        // Here as well as on every listing, so captures expire even if no window asks for them.
+        Effect.andThen(
+          captureFileNames.pipe(
+            Effect.flatMap(removeExpiredCaptures),
+            captureCleanupLock.withPermits(1),
+            Effect.ignore,
+          ),
+        ),
       ),
     ),
     configure,
@@ -1657,11 +1856,8 @@ export const make = Effect.gen(function* () {
     checkShortcut,
     setShortcutSuppressed,
     capture,
-    listPending: fileSystem.readDirectory(captureDirectory).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) =>
-          cause.reason._tag === "NotFound" ? Effect.succeed([]) : Effect.fail(cause),
-      }),
+    listPending: captureFileNames.pipe(
+      Effect.flatMap(removeExpiredCaptures),
       Effect.flatMap((names) =>
         Effect.forEach(
           names.filter((name) => name.endsWith(".json") && !name.endsWith(".json.tmp")),
@@ -1680,8 +1876,32 @@ export const make = Effect.gen(function* () {
       ),
       Effect.mapError((cause) => new DesktopSnapShotError({ operation: "list-pending", cause })),
     ),
+    markOffered: (id) =>
+      Effect.gen(function* () {
+        // Attach came first: this capture needs a new offer, in the next run at the earliest.
+        if (attachingIds.has(id)) return;
+        yield* fileSystem.access(path.join(captureDirectory, `${id}.json`));
+        const mark = path.join(captureDirectory, id + OFFERED_SUFFIX);
+        const before = yield* readTime(mark);
+        const now = yield* Clock.currentTimeMillis;
+        // It counts already. Writing would give it an earlier time.
+        if (before !== undefined && before > now && (yield* fileSystem.readFileString(mark)) === "")
+          return;
+        yield* fileSystem.writeFileString(mark, "");
+        // Not synced, so the disk may still have the mark with its earlier time.
+        if (before !== undefined) yield* renewTime(mark, before).pipe(Effect.ignore);
+      }).pipe(
+        captureFilesMutex.withPermits(1),
+        Effect.mapError(
+          (cause) => new DesktopSnapShotError({ operation: "mark-offered", captureId: id, cause }),
+        ),
+      ),
     read: (id) =>
       Effect.gen(function* () {
+        attachingIds.add(id);
+        // A read means it is being attached. This waits for a mark that is being written, and
+        // none is written after it. A failure here refuses Attach, and the page offers it again.
+        yield* withdrawOffer(id);
         const metadata = yield* fileSystem
           .readFileString(path.join(captureDirectory, `${id}.json`))
           .pipe(Effect.flatMap(decodePendingCaptureJson));
@@ -1716,15 +1936,7 @@ export const make = Effect.gen(function* () {
         await completeLinuxFeedback(id);
         await transition.complete(id);
       }).pipe(
-        Effect.andThen(
-          Effect.all(
-            [
-              fileSystem.remove(path.join(captureDirectory, `${id}.json`), { force: true }),
-              fileSystem.remove(path.join(captureDirectory, `${id}.png`), { force: true }),
-            ],
-            { concurrency: "unbounded", discard: true },
-          ),
-        ),
+        Effect.andThen(removeCaptureFiles(id, SAVED_CAPTURE_SUFFIXES)),
         Effect.mapError(
           (cause) => new DesktopSnapShotError({ operation: "acknowledge", captureId: id, cause }),
         ),

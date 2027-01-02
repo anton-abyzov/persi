@@ -86,9 +86,16 @@ describe("window capture IPC", () => {
         Effect.provide(
           Layer.mergeAll(
             Layer.succeed(ElectronWindow.ElectronWindow, {
+              main: Effect.succeedSome(owner),
               appWindows: Effect.succeed([owner, other]),
             } as unknown as ElectronWindow.ElectronWindow["Service"]),
             Layer.succeed(DesktopWindow.DesktopWindow, {
+              claimSnapShot: (id: string, window: unknown) =>
+                Effect.succeed(
+                  id === owned.id && !forgotten && window === owner
+                    ? Option.some({ recovered: false })
+                    : Option.none(),
+                ),
               snapShotOwner: (id: string) =>
                 id === owned.id && !forgotten ? Effect.succeedSome(owner) : Effect.succeedNone,
               forgetSnapShotOwner: () =>

@@ -70,6 +70,15 @@ const ensureSnapShotOwner = Effect.fn("desktop.ipc.snapShot.ensureOwner")(functi
   return window;
 });
 
+/**
+ * A listed capture. `recovered` marks one whose own window is gone: the renderer offers it
+ * instead of attaching it, because the conversation it was meant for may not be the open one.
+ */
+const ListedSnapShot = Schema.Struct({
+  ...DesktopPendingSnapShot.fields,
+  recovered: Schema.optional(Schema.Boolean),
+});
+
 export function snapShotScreenFrame(
   viewportFrame: DesktopSnapShotAnimationDestination["viewportFrame"],
   contentBounds: Electron.Rectangle,
@@ -192,20 +201,34 @@ export const setSnapShotShortcutSuppressed = DesktopIpc.makeIpcMethod({
 export const listPendingSnapShots = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.LIST_PENDING_SNAP_SHOTS_CHANNEL,
   payload: Schema.Void,
-  result: Schema.Array(DesktopPendingSnapShot),
+  result: Schema.Array(ListedSnapShot),
   handler: Effect.fn("desktop.ipc.snapShot.listPending")(function* (_, event) {
     const window = yield* ensureTrustedSnapShotAppSender(event);
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
+    const main = yield* (yield* ElectronWindow.ElectronWindow).main;
+    // Only the main window gets captures back; a project window sees its own and no others.
+    const recover = Option.isSome(main) && main.value === window;
     const captures = yield* (yield* DesktopSnapShot.DesktopSnapShot).listPending;
-    return yield* Effect.filter(captures, (capture) =>
-      desktopWindow
-        .snapShotOwner(capture.id)
-        .pipe(
-          Effect.map(
-            (owner) => Option.isSome(owner) && owner.value === window && !window.isDestroyed(),
-          ),
-        ),
-    );
+    const listed: Array<typeof ListedSnapShot.Type> = [];
+    for (const capture of captures) {
+      const claim = yield* desktopWindow.claimSnapShot(capture.id, window, { recover });
+      if (Option.isNone(claim)) continue;
+      listed.push(claim.value.recovered ? { ...capture, recovered: true } : capture);
+    }
+    return listed;
+    // Held until the last claim: no cleanup may delete a capture this window is being given.
+  }, DesktopSnapShot.captureCleanupLock.withPermits(1)),
+});
+
+export const markSnapShotOffered = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.MARK_SNAP_SHOT_OFFERED_CHANNEL,
+  payload: DesktopSnapShotId,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.snapShot.markOffered")(function* (id, event) {
+    // Only the main window makes offers, and only for captures it was given.
+    yield* ensureTrustedSnapShotSender(event);
+    yield* ensureSnapShotOwner(id, event);
+    yield* (yield* DesktopSnapShot.DesktopSnapShot).markOffered(id);
   }),
 });
 

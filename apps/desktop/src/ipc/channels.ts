@@ -110,6 +110,7 @@ export const CHECK_SNAP_SHOT_SHORTCUT_CHANNEL = "desktop:check-snap-shot-shortcu
 export const SET_SNAP_SHOT_SHORTCUT_SUPPRESSED_CHANNEL =
   "desktop:set-snap-shot-shortcut-suppressed";
 export const LIST_PENDING_SNAP_SHOTS_CHANNEL = "desktop:list-pending-snap-shots";
+export const MARK_SNAP_SHOT_OFFERED_CHANNEL = "desktop:mark-snap-shot-offered";
 export const READ_SNAP_SHOT_CHANNEL = "desktop:read-snap-shot";
 export const SET_SNAP_SHOT_ANIMATION_DESTINATION_CHANNEL =
   "desktop:set-snap-shot-animation-destination";

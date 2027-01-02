@@ -30,9 +30,27 @@ chat.
 
 Pressing the shortcut while Persi is in front captures Persi itself.
 
-Pending captures are kept on disk until the attachment is saved to the draft, so a capture survives
-closing the app mid-way and is attached on the next launch. Captures rejected because the image is
-too large are discarded.
+A capture waits on disk until its attachment is saved to the draft. In chats whose drafts Persi
+cannot save safely, such as most worker chats, it stays until about 10 minutes after you send or
+remove it, not counting time asleep.
+If Persi closed while a message was being sent in that chat, the capture stays until you open the
+chat again, so that saving it cannot replace the message.
+
+If Persi closes while a capture waits, or the Persi window the capture was meant for does, the main
+window offers it to you: on the next launch, or when you return to that window. It does not offer
+one that is still in its draft, but it can offer one you sent shortly before. A window that reloads
+does the same for its own captures. The offer names the captured app and window and the time. Choose
+**Attach** to add it to the open chat, or **Delete** to remove it. If you close the offer, it comes
+back on the next launch, for up to 7 days after the capture.
+
+A capture older than 7 days is deleted, its image and app text together, but only if you closed its
+offer with the **X** button at least once. Otherwise it stays on disk and is offered on every
+launch, however old it is, because Persi cannot know that you saw it. Escape and a swipe do not
+count as closing it. If the capture is already older than 7 days when you close its offer with
+**X**, it is deleted at the next start. Persi checks when it starts and each time you return to its
+main window. While Persi keeps running, it does not delete a capture that one of its windows took or
+offered to you, even after that window closes. When you choose **Attach**, the 7 days start again,
+and it is not deleted without a new offer that you close.
 
 ## Changing the shortcut
 
