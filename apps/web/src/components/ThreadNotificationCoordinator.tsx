@@ -572,14 +572,28 @@ function EnvironmentNotifications({
         questionGoesToLeadIn(environmentId, thread, threadById, coordinatorThreadId),
         coordinatorThreadId,
       );
-      // A limit stop or failure already alerts through the run's own operational
-      // notice below; do not start a fresh message-blocker episode while limited
-      // or failed so an automatic resume that finishes with the question still
-      // open alerts cleanly instead of losing both notifications.
-      const operationalFailureOrLimit = status === "limited" || status === "failed";
+      // Suppress a fresh message-blocker episode during a limit/failure only when
+      // the run's own operational notice will actually be sent for this thread
+      // (a known prior state + project level allows non-request news). That avoids
+      // consuming the question episode before a limit auto-resume finishes cleanly
+      // while ensuring delegated workers or cold-opened failed threads still alert.
+      const operationalAttention =
+        !isNestedSubagent && (status === "limited" || status === "failed")
+          ? `${thread.latestRun?.runId ?? ""}:${status}`
+          : null;
+      const operationalNoticeWillSend =
+        Boolean(prior) &&
+        operationalAttention !== null &&
+        projectAlertAllowed(
+          levels.current.get(thread.projectId) ?? projectNotificationLevel(null),
+          {
+            delegated: isDelegatedThread(rawThread),
+            needsYou: false,
+          },
+        );
       const observedActions = classifyProjectActions(observation).filter(
         (action) =>
-          action.reason !== "limit" && !(action.reason === "message" && operationalFailureOrLimit),
+          action.reason !== "limit" && !(action.reason === "message" && operationalNoticeWillSend),
       );
       const messageBlockerScope = JSON.stringify([
         environmentId,
@@ -679,10 +693,7 @@ function EnvironmentNotifications({
         return { action, deliveryKey: existing ? existing.deliveryKey : prior ? scope : null };
       });
       // Nested subagents report operational status, completions, and stalls to their parent agent.
-      const attention =
-        !isNestedSubagent && (status === "failed" || status === "limited")
-          ? `${thread.latestRun?.runId ?? ""}:${status}`
-          : null;
+      const attention = operationalAttention;
       const completedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       // Commands left running (a dev server) read as ready; subagents and monitors wait.
       const completion =

@@ -2067,6 +2067,9 @@ export function threadShellFromProjection(
         return (
           !id.startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) &&
           !id.startsWith("route-escalate:") &&
+          !id.startsWith("provider-fallback:") &&
+          !id.startsWith("provider-retry:") &&
+          !id.startsWith("context-retry:") &&
           !USAGE_LIMIT_CONTINUATION_MESSAGE_PREFIXES.some((prefix) => id.startsWith(prefix))
         );
       })?.updatedAt ?? null,
@@ -7373,6 +7376,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND message.message_id NOT LIKE 'limit-api:%'
                   AND message.message_id NOT LIKE 'limit-return:%'
                   AND message.message_id NOT LIKE 'route-escalate:%'
+                  AND message.message_id NOT LIKE 'provider-fallback:%'
+                  AND message.message_id NOT LIKE 'provider-retry:%'
+                  AND message.message_id NOT LIKE 'context-retry:%'
                   AND message.message_id NOT LIKE 'message:unfinished-continue:%'
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
@@ -7752,6 +7758,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND message.message_id NOT LIKE 'limit-api:%'
                   AND message.message_id NOT LIKE 'limit-return:%'
                   AND message.message_id NOT LIKE 'route-escalate:%'
+                  AND message.message_id NOT LIKE 'provider-fallback:%'
+                  AND message.message_id NOT LIKE 'provider-retry:%'
+                  AND message.message_id NOT LIKE 'context-retry:%'
                   AND message.message_id NOT LIKE 'message:unfinished-continue:%'
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1

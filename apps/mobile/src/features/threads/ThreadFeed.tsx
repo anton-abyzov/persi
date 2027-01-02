@@ -1738,8 +1738,11 @@ function renderFeedEntry(
             <Text className="mb-1 pr-1 font-studio-medium text-2xs text-foreground-muted opacity-60">
               Sent by automation
             </Text>
-          ) : message.createdBy === "agent" &&
-            !String(message.id).startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) ? (
+          ) : String(message.id).startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) ? (
+            <Text className="mb-1 pr-1 font-studio-medium text-2xs text-foreground-muted opacity-60">
+              Continued automatically
+            </Text>
+          ) : message.createdBy === "agent" ? (
             <AgentMessageAttribution
               environmentId={props.environmentId}
               senderThreadId={message.senderThreadId}

@@ -1128,6 +1128,14 @@ describe("unfinishedWorkContinuation", () => {
       "Actually, stop",
       "Can you please stop",
       "Stop the dev server and wait for me",
+      "Stop asking me and just stop",
+      "Stop asking, stop working",
+      "Stop using mocks and wait",
+      "Stop waiting for CI and leave the PR open",
+      "Stop waiting for checks. I'll merge it myself.",
+      "Stop the dev server. Stop everything.",
+      "Stop the server. We are done.",
+      "Stop the dev server, don't touch anything else",
     ];
     for (const phrase of mustStopPhrases) {
       expect(
@@ -1285,5 +1293,61 @@ describe("unfinishedWorkContinuation", () => {
       completedAssistantText: "Completed T-01.",
     });
     expect(personStopPreserved).toBeNull();
+
+    // Round 4 Medium #2: deleting a queued message after pressing Stop leaves its run cancelled
+    // and must NOT clear the person's Stop when another agent later wakes the thread.
+    const deletedQueueStopPreserved = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "interrupted", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "cancelled", userMessageId: "msg-queued-deleted" },
+        { id: "run-3", ordinal: 3, status: "completed", userMessageId: "msg-agent-wake" },
+      ],
+      messages: [
+        {
+          id: MessageId.make("msg-1"),
+          runId: "run-1",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2027-01-01T10:00:00.000Z",
+          text: "Implement increment 2143",
+        },
+        {
+          id: MessageId.make("msg-queued-deleted"),
+          runId: "run-2",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2027-01-01T10:01:00.000Z",
+          text: "Follow up on T-02",
+        },
+        {
+          id: MessageId.make("msg-agent-wake"),
+          runId: "run-3",
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: ThreadId.make("sibling-worker"),
+          createdAt: "2027-01-01T10:10:00.000Z",
+          text: "FYI update",
+        },
+      ],
+      allTurnItems: [
+        {
+          type: "run_interrupt_request",
+          runId: "run-1",
+          cause: "user_stop",
+          completedAt: "2027-01-01T10:02:00.000Z",
+          message: "Stopped by user",
+        },
+      ],
+      subagents: [],
+      completedRunId: "run-3",
+      completedRunTurnItems: [{ type: "command_execution" }],
+      defersToParent: false,
+      coordinatorThreadId: "project-coordinator:p1",
+      increment: activeIncrement(),
+      completedAssistantText: "Completed T-01.",
+    });
+    expect(deletedQueueStopPreserved).toBeNull();
   });
 });

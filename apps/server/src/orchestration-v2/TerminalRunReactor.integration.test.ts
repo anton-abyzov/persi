@@ -589,6 +589,38 @@ it.effect(
             },
           ],
         });
+        for (const [offset, prefix] of [
+          [11, "provider-fallback:run-1"],
+          [12, "provider-retry:run-1"],
+          [13, "context-retry:run-1"],
+        ] as const) {
+          const retryAt = DateTime.add(finishedAt, { seconds: offset });
+          yield* sink.write({
+            commandId: CommandId.make(`record:${prefix}:worker-A`),
+            events: [
+              {
+                id: EventId.make(`msg:${prefix}:worker-A`),
+                type: "message.updated",
+                threadId: worker,
+                occurredAt: retryAt,
+                payload: {
+                  id: MessageId.make(prefix),
+                  threadId: worker,
+                  runId: null,
+                  nodeId: null,
+                  role: "user",
+                  text: "Automatic retry.",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "user",
+                  creationSource: "server",
+                  createdAt: retryAt,
+                  updatedAt: retryAt,
+                },
+              },
+            ],
+          });
+        }
         const shellAfterAuto = yield* projections.getThreadShell(worker);
         assert.equal(
           DateTime.formatIso(shellAfterAuto!.latestUserAuthoredMessageAt!),

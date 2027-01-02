@@ -145,8 +145,11 @@ export function UserMessageProvenance(props: UserMessageProvenanceProps) {
         tx("Sent by routine")
       )}
     </p>
-  ) : message.createdBy === "agent" &&
-    !String(message.id).startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) ? (
+  ) : String(message.id).startsWith(UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX) ? (
+    <p className="me-1 text-2xs text-muted-foreground" data-user-message-attribution="automatic">
+      {tx("Continued automatically")}
+    </p>
+  ) : message.createdBy === "agent" ? (
     <p className="me-1 text-2xs text-muted-foreground" data-user-message-attribution="agent">
       {senderThreadId ? (
         <InlineButton

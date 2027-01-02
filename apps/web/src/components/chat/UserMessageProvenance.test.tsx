@@ -102,4 +102,15 @@ describe("request execution provenance", () => {
     expect(onOpenThread).not.toHaveBeenCalled();
     await act(() => renderer!.unmount());
   });
+
+  it("labels automatic unfinished-work continuations neutrally instead of another agent", () => {
+    const html = markup(
+      message({
+        id: MessageId.make("message:unfinished-continue:run-1"),
+        createdBy: "agent",
+      }),
+    );
+    expect(html).toContain("Continued automatically");
+    expect(html).not.toContain("Sent by another agent");
+  });
 });

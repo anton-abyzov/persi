@@ -537,6 +537,32 @@ describe("fullAccessAskRefusal", () => {
         "Should I discard the local commits and re-run the build?",
         [{ label: "Discard and re-run" }, { label: "Keep local commits" }],
       ],
+      [
+        "split-sentence publish v2.1 + close increment",
+        "I'll publish v2.1 and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence announce release + finish increment",
+        "I'll announce the release, then finish increment 2143. OK to proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence reply to person + close increment",
+        "I'll reply to Maria and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "split-sentence submit app + close increment",
+        "I'll submit the app for review and close increment 2143. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+      ],
+      [
+        "close increment header + publish v2.1 split sentence",
+        "I will publish v2.1. Should I proceed?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
+        "Close increment 2143",
+      ],
     ];
     for (const [label, question, options, header] of mustAskCards) {
       expect(ask(question, options, header ? { header } : undefined), label).toBeNull();
@@ -585,6 +611,71 @@ describe("fullAccessAskRefusal", () => {
         "commit and post to PR",
         "Should I commit the changes and post to the PR?",
         [{ label: "Commit and post" }, { label: "Not yet" }],
+      ],
+      [
+        "Leave open decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Leave open" }],
+      ],
+      [
+        "Keep open decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Keep open" }],
+      ],
+      [
+        "No, keep it open decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "No, keep it open" }],
+      ],
+      [
+        "Not now, leave open decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Not now, leave open" }],
+      ],
+      [
+        "Stop here decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Stop here" }],
+      ],
+      [
+        "Wait for CI decline",
+        "Should I merge PR #2282?",
+        [{ label: "Merge" }, { label: "Wait for CI" }],
+      ],
+      [
+        "Skip review decline",
+        "Should I run another review round?",
+        [{ label: "Run it" }, { label: "Skip review" }],
+      ],
+      [
+        "run release checks",
+        "Should I run the release checks?",
+        [{ label: "Run checks" }, { label: "Not yet" }],
+      ],
+      [
+        "re-run deploy tests",
+        "Should I re-run the deploy tests?",
+        [{ label: "Re-run tests" }, { label: "Not yet" }],
+      ],
+      [
+        "merge release PR",
+        "May I merge the release PR #2282?",
+        [{ label: "Merge" }, { label: "Not yet" }],
+      ],
+      [
+        "merge PR to release fix",
+        "May I merge PR #2282 to release the fix?",
+        [{ label: "Merge" }, { label: "Not yet" }],
+      ],
+      [
+        "submit PR for another review",
+        "Should I submit PR #2282 for another review?",
+        [{ label: "Submit" }, { label: "Skip review" }],
+      ],
+      [
+        "clean up local files and re-run build",
+        "Should I clean up local files and re-run the build?",
+        [{ label: "Proceed" }, { label: "Not yet" }],
       ],
     ];
     for (const [label, question, options, header] of mustRefuseRoutine) {

@@ -38,6 +38,7 @@ const state = vi.hoisted(() => ({
   turnError: false,
   limited: false,
   subagent: false,
+  coordinatorThreadId: undefined as string | undefined,
   level: undefined as string | undefined,
   creationSource: "web" as "web" | "provider" | "mcp",
   createdBy: "user" as "user" | "agent",
@@ -86,7 +87,7 @@ function mockThreadShell() {
     activeProviderThreadId: null,
     lineage: {
       rootThreadId: "thread-1",
-      parentThreadId: state.subagent ? "parent" : null,
+      parentThreadId: state.subagent ? (state.coordinatorThreadId ?? "parent") : null,
       relationshipToParent: state.subagent ? "subagent" : null,
     },
     forkedFrom: null,
@@ -182,7 +183,15 @@ vi.mock("../state/entities", () => ({
       environmentId: "env-1",
       id: "project-1",
       title: "Persi",
-      workspaceSettings: state.level === undefined ? undefined : { notifications: state.level },
+      workspaceSettings:
+        state.level === undefined && state.coordinatorThreadId === undefined
+          ? undefined
+          : {
+              ...(state.level === undefined ? {} : { notifications: state.level }),
+              ...(state.coordinatorThreadId === undefined
+                ? {}
+                : { coordinatorThreadId: state.coordinatorThreadId }),
+            },
     },
   ],
   readThreadShell: ({ environmentId, threadId }: { environmentId: string; threadId: string }) =>
@@ -308,6 +317,7 @@ beforeEach(() => {
     approval: false,
     sessionError: false,
     turnError: false,
+    coordinatorThreadId: undefined,
     limited: false,
     subagent: false,
     level: undefined,
@@ -670,6 +680,43 @@ describe("an input-needed card says which thread asks what (1772)", () => {
       await render();
       expect(state.notification).toHaveBeenCalledTimes(3);
       expect(state.notification.mock.calls[2]?.[1]?.body).toContain(
+        'Say "publish X" to post the draft.',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still alerts on an open question for a failed delegated worker or cold-opened failed thread (2143)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-13T09:05:00.000Z"));
+    try {
+      state.mode = "notifications-and-sound";
+      state.focused = false;
+      state.visible = "hidden";
+      state.level = "coordinator";
+      state.subagent = true;
+      state.coordinatorThreadId = "coord-1";
+
+      // Cold start on an already failed delegated worker with an open question must alert immediately.
+      state.blocker = 'Say "publish X" to post the draft.';
+      state.turnError = true;
+      state.runId = "run-20";
+      state.revision = "2026-09-13T09:01:00.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(1);
+      expect(state.notification.mock.calls[0]?.[1]?.body).toContain(
+        'Say "publish X" to post the draft.',
+      );
+
+      // Person replies, next run also fails on the delegated worker (where failure news is muted
+      // at default coordinator level): the open question must still alert.
+      state.latestUserAuthoredMessageAt = "2026-09-13T09:02:00.000Z";
+      state.runId = "run-21";
+      state.revision = "2026-09-13T09:02:05.000Z";
+      await render();
+      expect(state.notification).toHaveBeenCalledTimes(2);
+      expect(state.notification.mock.calls[1]?.[1]?.body).toContain(
         'Say "publish X" to post the draft.',
       );
     } finally {

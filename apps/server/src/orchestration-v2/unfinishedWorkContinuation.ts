@@ -65,6 +65,10 @@ const TECHNICAL_STOP_OBJECT =
 const STOP_HABIT_OR_IMMEDIATE_RESUME =
   /^(?:stop\s+(?:asking(?:\s+(?:for\s+approval|me|permission))?|using\s+\S+|waiting\s+for\s+(?:ci|checks?|approval|permission)|stalling|hesitating)(?:\b|$)|(?:stop|pause|halt|cancel|abort)\b[^.!?\n]{0,60}\band\s+(?:then\s+)?(?:just\s+)?(?:keep\s+going|finish\s+(?:the\s+|it\b|up\b|this\b)|complete\s+(?:the\s+|it\b|this\b)|get\s+it\s+done|re-?run\s+(?:it|the\s+\w+)|restart\s+(?:it|the\s+\w+)|go\s+ahead\s+and\s+(?:finish|complete|run|merge|ship))\b)/iu;
 
+// Trailing stop, defer, or handoff clause after a technical-stop or habit prefix keeps Stop final.
+const TRAILING_STOP_OR_HANDOFF =
+  /\b(?:stop|pause|halt|cancel|abort|wait|leave|hold\s+off|don't|do\s+not|i'll|i\s+will|(?:we(?:'re|\s+are)|i(?:'m|\s+am)|that(?:'s|\s+is)|all)\s+done|done\s+for\s+(?:now|today)|that(?:'s|\s+is)\s+enough)\b/iu;
+
 const PERSON_CONTINUE_IMPERATIVE =
   /\b(?:continue|keep\s+going|proceed|resume|finish|complete|implement|build|fix|ship|merge|go\s+ahead|carry\s+on|do\s+it|get\s+it\s+done)\b/iu;
 
@@ -204,8 +208,13 @@ export function isUserStopOrPauseRequest(
   if (USER_STOP_PHRASE.test(stripped)) return true;
   if (!USER_STOP_LEADING_VERB.test(stripped)) return false;
   if (STOP_DEFER_OR_CHECK_WITH_PERSON.test(stripped)) return true;
-  if (TECHNICAL_STOP_OBJECT.test(stripped) || STOP_HABIT_OR_IMMEDIATE_RESUME.test(stripped)) {
-    return false;
+  const technicalMatch = TECHNICAL_STOP_OBJECT.exec(stripped);
+  if (technicalMatch !== null) {
+    return TRAILING_STOP_OR_HANDOFF.test(stripped.slice(technicalMatch[0].length));
+  }
+  const habitMatch = STOP_HABIT_OR_IMMEDIATE_RESUME.exec(stripped);
+  if (habitMatch !== null) {
+    return TRAILING_STOP_OR_HANDOFF.test(stripped.slice(habitMatch[0].length));
   }
   return true;
 }
@@ -304,18 +313,47 @@ export function latestGenuinePersonMessage(
  * Inter-thread FYI turns never clear a Stop.
  */
 export function hasUnresolvedPersonStopButton(
-  runs: ReadonlyArray<Pick<UnfinishedWorkRunSlice, "id" | "ordinal" | "userMessageId">>,
+  runs: ReadonlyArray<
+    Pick<UnfinishedWorkRunSlice, "id" | "ordinal" | "userMessageId"> & {
+      readonly status?: string | undefined;
+    }
+  >,
   messages: ReadonlyArray<MessageProvenanceSlice>,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
 ): boolean {
   if (!turnItems || turnItems.length === 0) return false;
   const runOrdinalById = new Map<string, number>();
-  const runOrdinalByUserMessageId = new Map<string, number>();
+  const startedRunOrdinalById = new Map<string, number>();
+  const startedRunOrdinalByUserMessageId = new Map<string, number>();
+  const unstartedRunIds = new Set<string>();
+  const unstartedUserMessageIds = new Set<string>();
   for (const run of runs) {
-    runOrdinalById.set(String(run.id), run.ordinal);
-    runOrdinalByUserMessageId.set(String(run.userMessageId), run.ordinal);
+    const runId = String(run.id);
+    const userMessageId = String(run.userMessageId);
+    runOrdinalById.set(runId, run.ordinal);
+    if (run.status === "cancelled" || run.status === "queued") {
+      unstartedRunIds.add(runId);
+      unstartedUserMessageIds.add(userMessageId);
+    } else {
+      startedRunOrdinalById.set(runId, run.ordinal);
+      startedRunOrdinalByUserMessageId.set(userMessageId, run.ordinal);
+    }
   }
+  const activeResumerMessages = messages.filter((message) => {
+    if (message.runId != null && unstartedRunIds.has(String(message.runId))) {
+      return false;
+    }
+    const id = String(message.id);
+    if (
+      message.runId == null &&
+      unstartedUserMessageIds.has(id) &&
+      !startedRunOrdinalByUserMessageId.has(id)
+    ) {
+      return false;
+    }
+    return true;
+  });
   type StopMarker = { readonly ts: number | null; readonly ordinal: number };
   const keepNewer = (current: StopMarker | undefined, candidate: StopMarker): StopMarker => {
     if (current === undefined) return candidate;
@@ -345,8 +383,8 @@ export function hasUnresolvedPersonStopButton(
     if (resumer === undefined) return false;
     const resumerOrdinal =
       resumer.runId != null
-        ? (runOrdinalById.get(String(resumer.runId)) ?? -1)
-        : (runOrdinalByUserMessageId.get(String(resumer.id)) ?? -1);
+        ? (startedRunOrdinalById.get(String(resumer.runId)) ?? -1)
+        : (startedRunOrdinalByUserMessageId.get(String(resumer.id)) ?? -1);
     // Releasing a held queue starts a later run after the stopped run even when
     // the queued message keeps its pre-Stop createdAt timestamp.
     if (stop.ordinal >= 0 && resumerOrdinal > stop.ordinal) {
@@ -359,14 +397,16 @@ export function hasUnresolvedPersonStopButton(
     return resumerOrdinal > stop.ordinal;
   };
   if (latestPersonStop !== undefined) {
-    const latestPerson = latestGenuinePersonMessage(runs, messages, turnItems);
+    const latestPerson = latestGenuinePersonMessage(runs, activeResumerMessages, turnItems);
     if (!isClearedBy(latestPersonStop, latestPerson)) {
       return true;
     }
   }
   if (latestDelegatedCancel !== undefined) {
-    const latestCoordinatorOrPerson = latestMatchingMessage(runs, messages, (message) =>
-      resetsUnfinishedWorkCap(message, turnItems, coordinatorThreadId),
+    const latestCoordinatorOrPerson = latestMatchingMessage(
+      runs,
+      activeResumerMessages,
+      (message) => resetsUnfinishedWorkCap(message, turnItems, coordinatorThreadId),
     );
     if (!isClearedBy(latestDelegatedCancel, latestCoordinatorOrPerson)) {
       return true;
