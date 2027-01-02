@@ -3595,6 +3595,7 @@ export const ko: PhraseCatalog = {
   "from coordinator": "코디네이터로부터",
   "from another agent": "다른 에이전트로부터",
   "Sent by routine": "루틴이 보냄",
+  "Continued automatically": "자동으로 계속됨",
   "Message received from coordinator · View coordinator":
     "코디네이터가 보낸 메시지 · 코디네이터 보기",
   "Sent by another agent": "다른 에이전트가 보냄",

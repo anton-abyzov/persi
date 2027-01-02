@@ -62,6 +62,7 @@ import {
   isPureAcknowledgmentText,
   isReadOnlyLimitText,
   isSideQuestionText,
+  isInformationalNoteFollowupText,
   isSteeringFollowupText,
   isStopOrPauseText,
   messageTextNamesDifferentIncrement,
@@ -284,6 +285,7 @@ function resolveActiveStopOrScopeLimit(
     if (index > 0 && isPerson && text.length > 0 && !isResume && !isNewWork) {
       const isRecognizedSafeFollowup =
         isSteeringFollowupText(text, { skipStopCheck: true }) ||
+        isInformationalNoteFollowupText(text, { skipStopCheck: true }) ||
         isBareAffirmativeGoAheadText(text, { skipStopCheck: true }) ||
         isPureAcknowledgmentText(text) ||
         isSideQuestionText(text) ||
@@ -1066,32 +1068,44 @@ export function decideUnfinishedWorkContinuation(input: {
     !blocksIncrementFromPriorStop &&
     latestAuthorityMessage !== undefined &&
     isPureAcknowledgmentText(latestAuthorityText);
+  const latestIsInformationalFollowup =
+    hasPriorWorkAuthority &&
+    !blocksIncrementFromPriorStop &&
+    latestAuthorityMessage !== undefined &&
+    isInformationalNoteFollowupText(latestAuthorityText, { skipStopCheck: true });
+  const latestIsPassiveWorkFollowup = latestIsPureAckFollowup || latestIsInformationalFollowup;
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress &&
     !latestIsWorkOrResumeDirective &&
     !initialBriefTargetsBoundIncrement &&
-    !latestIsPureAckFollowup;
+    !latestIsPassiveWorkFollowup;
   const authorityBlocksIncrement =
     isActiveAuthorityMessage &&
     !latestIsWorkOrResumeDirective &&
     !initialBriefTargetsBoundIncrement &&
-    !latestIsPureAckFollowup &&
+    !latestIsPassiveWorkFollowup &&
     !(hasLaterAuthorityFollowup && latestIsSteeringFollowup && completedRunHasWorkProgress);
   const activeIncrementIds = new Set<string>();
   const boundIncNum = boundIncrementNumber(input.increment?.incrementId);
-  if (boundIncNum !== null) activeIncrementIds.add(boundIncNum);
+  if (boundIncNum !== null && !blocksIncrementFromPriorStop) activeIncrementIds.add(boundIncNum);
   for (const num of extractNamedIncrementNumbers(latestAuthorityText)) {
     activeIncrementIds.add(num);
   }
   const initialBriefText = orderedAuthority[0]?.text ?? "";
-  if (initialBriefText !== latestAuthorityText) {
+  if (initialBriefText !== latestAuthorityText && !blocksIncrementFromPriorStop) {
     for (const num of extractNamedIncrementNumbers(initialBriefText)) {
       activeIncrementIds.add(num);
     }
   }
+  const suppressStoppedIncrementAdmissions =
+    blocksIncrementFromPriorStop && input.increment !== undefined;
   const admission = detectUnfinishedWorkAdmission(input.completedAssistantText, {
     requireExplicitPrematureStop: readOnlyOrSideQuestion,
     activeIncrementIds,
+    suppressStoppedIncrementAdmissions,
+    stoppedIncrementId: suppressStoppedIncrementAdmissions
+      ? input.increment?.incrementId
+      : undefined,
   });
   const skipIncrementForTurn =
     blocksIncrementFromPriorStop ||

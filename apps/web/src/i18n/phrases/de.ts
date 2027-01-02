@@ -3644,6 +3644,7 @@ export const de: PhraseCatalog = {
   "from coordinator": "vom Koordinator",
   "from another agent": "von einem anderen Agent",
   "Sent by routine": "Von einer Routine gesendet",
+  "Continued automatically": "Automatisch fortgesetzt",
   "Message received from coordinator · View coordinator":
     "Nachricht vom Koordinator erhalten · Koordinator anzeigen",
   "Sent by another agent": "Von einem anderen Agent gesendet",

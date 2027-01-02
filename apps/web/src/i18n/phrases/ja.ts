@@ -3626,6 +3626,7 @@ export const ja: PhraseCatalog = {
   "from coordinator": "コーディネーターから",
   "from another agent": "別のエージェントから",
   "Sent by routine": "ルーティンが送信",
+  "Continued automatically": "自動で続行",
   "Message received from coordinator · View coordinator":
     "コーディネーターからのメッセージ · コーディネーターを表示",
   "Sent by another agent": "別のエージェントが送信",

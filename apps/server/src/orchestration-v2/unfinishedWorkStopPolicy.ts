@@ -376,7 +376,19 @@ const EXCLUDED_TASK_PATTERNS: ReadonlyArray<RegExp> = [
     "giu",
   ),
   new RegExp(
-    `(${TASK_LIST_PATTERN})\\s+(?:waits?\\s+(?:for|on)|(?:is|are)\\s+waiting\\s+(?:for|on)|must\\s+wait\\s+(?:for|on)|needs?|requires?|depends?\\s+on|(?:is|are)\\s+blocked\\s+(?:on|by))\\s+(?:me\\b|my\\b|the\\s+user(?:'s)?\\b|a\\s+human\\b|human\\b|manual\\b|our\\s+(?:decision|approval|review|sign[- ]?off|design|input|go[- ]?ahead)\\b)`,
+    `(${TASK_LIST_PATTERN})\\s+(?:waits?\\s+(?:for|on)|(?:is|are)\\s+waiting\\s+(?:for|on)|must\\s+wait\\s+(?:for|on)|needs?|requires?|depends?\\s+on|(?:is|are)\\s+blocked\\s+(?:on|by))\\s+(?:me\\b|my\\b|the\\s+user(?:'s)?\\b|a\\s+human\\b|human\\b|manual\\b|(?:(?:our|the\\s+(?:team|owner|client|customer|manager|reviewer|designer|user)'s|legal|security|product|design|external|client|customer|manager|owner|team|(?!(?:your|this|that|it|its|t-\\d+|task)'s\\b)[a-z][a-z0-9_-]{1,24}'s)\\s+)(?:decision|approval|review|sign[- ]?off|design|input|feedback|confirmation|ok|okay|go[- ]?ahead|green\\s+light)\\b)`,
+    "giu",
+  ),
+  new RegExp(
+    `(?:(?:start|begin|do|implement|run|tackle|take(?:\\s+on)?|pick\\s+up|work\\s+on|build|execute|proceed\\s+with|continue\\s+with|resume\\s+with|finish|complete)\\s+)?(${TASK_LIST_PATTERN})[^.!?\\n]{0,40}\\bonly\\s+(?:after|when|once)\\s+(?:(?:i|we|the\\s+user|a\\s+human|the\\s+owner|the\\s+team)\\b|(?:my|our|user|human|manual|external|legal|security|product|design|client|customer|manager|(?!(?:your|this|that|it|its|t-\\d+|task)'s\\b)[a-z][a-z0-9_-]{1,24}'s)\\s+(?:approval|sign[- ]?off|review|ok|okay|go[- ]?ahead|confirmation|decision|input|feedback|green\\s+light)\\b|(?!(?:t-\\d+|task|the|this|that|it|a|an|all|tests?|checks?|builds?|ci|lint|pr|prs|code|deploy|migration)\\b)[a-z][a-z0-9_-]{1,24}\\s+(?:approves?|signs?\\s+off|reviews?|confirms?|says?|gives?\\s+(?:the\\s+)?(?:ok|okay|go[- ]?ahead|green\\s+light)|agrees?|oks?|okays?))`,
+    "giu",
+  ),
+  new RegExp(
+    `\\bonly\\s+(?:start|begin|do|implement|run|tackle|take(?:\\s+on)?|pick\\s+up|work\\s+on|build|execute|proceed\\s+with|continue\\s+with|resume\\s+with|finish|complete)\\s+(${TASK_LIST_PATTERN})\\s+(?:after|when|once)\\s+(?:(?:i|we|the\\s+user|a\\s+human|the\\s+owner|the\\s+team)\\b|(?:my|our|user|human|manual|external|legal|security|product|design|client|customer|manager|(?!(?:your|this|that|it|its|t-\\d+|task)'s\\b)[a-z][a-z0-9_-]{1,24}'s)\\s+(?:approval|sign[- ]?off|review|ok|okay|go[- ]?ahead|confirmation|decision|input|feedback|green\\s+light)\\b|(?!(?:t-\\d+|task|the|this|that|it|a|an|all|tests?|checks?|builds?|ci|lint|pr|prs|code|deploy|migration)\\b)[a-z][a-z0-9_-]{1,24}\\s+(?:approves?|signs?\\s+off|reviews?|confirms?|says?|gives?\\s+(?:the\\s+)?(?:ok|okay|go[- ]?ahead|green\\s+light)|agrees?|oks?|okays?))`,
+    "giu",
+  ),
+  new RegExp(
+    `\\b(?:wait|hold(?:\\s+off)?|pause|stop)\\s+(?:for|on)\\s+(?:me\\b|my\\b|the\\s+user(?:'s)?\\b|a\\s+human\\b|(?:(?:our|the\\s+(?:team|owner|client|customer|manager|reviewer|designer|user)'s|legal|security|product|design|external|client|customer|manager|owner|team|(?!(?:your|this|that|it|its|t-\\d+|task)'s\\b)[a-z][a-z0-9_-]{1,24}'s)\\s+)(?:approval|sign[- ]?off|review|ok|okay|go[- ]?ahead|confirmation|decision|input|feedback|green\\s+light)\\b)[^.!?\\n]{0,40}\\bbefore\\s+(?:(?:starting|beginning|doing|implementing|working\\s+on|running|touching)\\s+)?(${TASK_LIST_PATTERN})`,
     "giu",
   ),
   new RegExp(
@@ -1010,6 +1022,67 @@ export function isSteeringFollowupText(
     return false;
   }
   return steeringCount > 0;
+}
+
+const INFORMATIONAL_NOTE_DISQUALIFIER =
+  /\b(?:don't|do\s+not|didn't|did\s+not|won't|will\s+not|can't|cannot|no\s+need|no\s+more|nothing\s+(?:else|more)|that(?:'ll|'s|\s+will|\s+is)\s+(?:be\s+)?(?:all|it|enough)|enough\b|put\s+a\s+pin|leave\s+(?:it|this|that|the\s+rest)|let\s+me\s+(?:review|check|look|see|approve|decide)|want\s+to\s+(?:review|check|look|see|approve|inspect)|need\s+to\s+(?:review|check|look|see|approve|talk|discuss|think)|before\s+(?:you|we|continuing|proceeding|moving\s+on)|wait(?:ing)?\s+(?:for|on|until)|hold\s+(?:off|on|up)|not\s+(?:now|yet|today)|for\s+now|later\b|tomorrow\b|next\s+(?:week|sprint|time|session)|i(?:'ll|\s+will|'m\s+going\s+to)\s+(?:take|do|handle|finish|complete|review|check|continue)|(?:we(?:'re|\s+are)|i(?:'m|\s+am)|that(?:'s|\s+is)|all)\s+(?:done|finished|good|set)|done\s+for\s+(?:now|today)|call\s+it\s+(?:done|good|a\s+day|a\s+wrap))\b/iu;
+
+const INFORMATIONAL_NOTE_CLAUSE = new RegExp(
+  [
+    "^(?:(?:ok(?:ay)?|alright|sure|also|and|btw|by\\s+the\\s+way|fyi|note|quick\\s+note|heads\\s+up|",
+    "just\\s+(?:fyi|a\\s+note|so\\s+you\\s+know)|for\\s+(?:context|reference|info))[\\s,!.:—–-]+)*",
+    "(?:(?:i|we)\\s+(?:just\\s+|already\\s+)?(?:renamed|moved|copied|created|added|updated|edited|changed|modified|",
+    "replaced|swapped|fixed|patched|pushed|committed|merged|rebased|pulled|fetched|deleted|removed|dropped|",
+    "cleaned\\s+up|uploaded|downloaded|installed|uninstalled|upgraded|downgraded|configured|set(?:\\s+up)?|",
+    "enabled|disabled|started|restarted|rebuilt|deployed|published|put|placed|saved|stored|wrote|imported|",
+    "exported|linked|unlinked|mounted|unmounted|granted|rotated|refreshed|populated|seeded|migrated|switched|",
+    "pointed|checked\\s+in|opened|closed|approved|signed\\s+off(?:\\s+on)?)\\b[^?\\n]{1,180}|",
+    "(?:(?:the|this|that|our|my|its|their)\\s+[a-z0-9_./-]+(?:\\s+[a-z0-9_./-]+){0,5}|",
+    "it(?:'s|\\s+is)|they(?:'re|\\s+are)|there(?:'s|\\s+is|\\s+are)|here(?:'s|\\s+is|\\s+are)|",
+    "[a-z0-9_./-]+/[a-z0-9_./-]+)\\s+(?:is|are|was|were|lives?|sits?|resides?|points?\\s+to|maps?\\s+to|",
+    "uses?|runs?\\s+on|listens?\\s+on|changed(?:\\s+to)?|moved(?:\\s+to)?|renamed(?:\\s+to)?)\\s+[^?\\n]{1,180})[.!]*$",
+  ].join(""),
+  "iu",
+);
+
+const EXPLICIT_FYI_NOTE_CLAUSE =
+  /^(?:fyi|note|quick\s+note|heads\s+up|just\s+(?:fyi|a\s+note|so\s+you\s+know)|for\s+(?:context|reference|info)|btw|by\s+the\s+way)[\s,:—–-]+[a-z0-9_./"'`({[][^?\n]{2,180}[.!]*$/iu;
+
+export function isInformationalNoteFollowupText(
+  raw: string,
+  options?: { readonly skipStopCheck?: boolean | undefined },
+): boolean {
+  const text = normalizeApostrophes(raw.trim());
+  if (text.length === 0 || text.endsWith("?")) return false;
+  if (options?.skipStopCheck !== true && isStopOrPauseText(text)) return false;
+  if (
+    hasUnnegatedStopPauseOrHoldWord(text) ||
+    isReadOnlyOrReviewRequestText(text) ||
+    isLimitedNonIncrementDirectiveText(text) ||
+    INFORMATIONAL_NOTE_DISQUALIFIER.test(text)
+  ) {
+    return false;
+  }
+  const sentences = text
+    .split(/(?<=[.!?])\s+|\n+/u)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+  if (sentences.length === 0) return false;
+  let infoCount = 0;
+  for (const sentence of sentences) {
+    if (INFORMATIONAL_NOTE_CLAUSE.test(sentence) || EXPLICIT_FYI_NOTE_CLAUSE.test(sentence)) {
+      infoCount += 1;
+      continue;
+    }
+    if (
+      isPureAcknowledgmentText(sentence) ||
+      isSteeringFollowupText(sentence, { skipStopCheck: true })
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return infoCount > 0;
 }
 
 const DECLINING_OR_NARROWING_CARD_ANSWER =

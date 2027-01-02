@@ -2009,6 +2009,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ThreadId,
     { readonly completedRunId: RunId; readonly parentThreadId: ThreadId | undefined }
   >();
+  // Completed runs whose unfinished-work continuation check settled as "none".
+  // Keeps delegatedTaskResultPending holding while evaluation or update-hold
+  // deferral is still in flight so blocking waits never return a partial report.
+  const settledUnfinishedWorkRunIds = new Set<RunId>();
+  const markUnfinishedWorkRunSettled = (runId: RunId) => {
+    settledUnfinishedWorkRunIds.add(runId);
+    if (settledUnfinishedWorkRunIds.size > 4096) {
+      const oldest = settledUnfinishedWorkRunIds.values().next().value;
+      if (oldest !== undefined) settledUnfinishedWorkRunIds.delete(oldest);
+    }
+  };
   interface PersistedHeldUnfinishedContinuation {
     readonly threadId: ThreadId;
     readonly completedRunId: RunId;
@@ -15152,6 +15163,87 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const resolveUnfinishedWorkThreadEligibility = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const initialThread = yield* projectionStore.getThread(threadId);
+      if (
+        initialThread.runtimeMode !== "full-access" ||
+        initialThread.interactionMode === "plan" ||
+        initialThread.archivedAt !== null ||
+        initialThread.deletedAt != null ||
+        initialThread.purpose === "advisor" ||
+        initialThread.routing?.taskClass === "review" ||
+        initialThread.routing?.reviewFamily !== undefined
+      ) {
+        return null;
+      }
+      const projectOption = yield* projects.get(initialThread.projectId);
+      if (Option.isNone(projectOption)) {
+        return null;
+      }
+      const projectSettings = projectOption.value.workspaceSettings;
+      const coordinatorThreadId = projectSettings?.coordinatorThreadId ?? null;
+      const effectiveCoordinatorThreadId =
+        coordinatorThreadId ?? `project-coordinator:${initialThread.projectId}`;
+      const threadDefersToParent = (candidate: typeof initialThread) =>
+        defersPullRequestWatchToParent(candidate) &&
+        (coordinatorThreadId == null || candidate.lineage.parentThreadId !== coordinatorThreadId);
+      if (
+        projectSettings?.paused === true ||
+        projectSettings?.archived === true ||
+        threadDefersToParent(initialThread) ||
+        String(initialThread.id).startsWith("project-coordinator:") ||
+        initialThread.id === effectiveCoordinatorThreadId
+      ) {
+        return null;
+      }
+      return {
+        initialThread,
+        projectSettings,
+        coordinatorThreadId,
+        effectiveCoordinatorThreadId,
+        threadDefersToParent,
+      };
+    });
+
+  const childAwaitsUnfinishedWorkContinuation = (
+    childThreadId: ThreadId,
+    resultRun: OrchestrationV2Run,
+  ): Effect.Effect<boolean> =>
+    Effect.gen(function* () {
+      if (resultRun.status !== "completed") return false;
+      if (heldUnfinishedWorkContinuations.get(childThreadId)?.completedRunId === resultRun.id) {
+        return true;
+      }
+      const persisted = yield* readPersistedHeldContinuations;
+      if (
+        persisted.some(
+          (entry) => entry.threadId === childThreadId && entry.completedRunId === resultRun.id,
+        )
+      ) {
+        return true;
+      }
+      if (settledUnfinishedWorkRunIds.has(resultRun.id)) return false;
+      const eligibility = yield* resolveUnfinishedWorkThreadEligibility(childThreadId).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (eligibility === null) return false;
+      const parentThreadId = eligibility.initialThread.lineage.parentThreadId;
+      if (parentThreadId !== null) {
+        const parentSubagents = yield* projectionStore
+          .getThreadRecords(parentThreadId, ["subagents"])
+          .pipe(
+            Effect.map((records) => records.subagents),
+            Effect.orElseSucceed(() => []),
+          );
+        const task = parentSubagents.find((entry) => entry.childThreadId === childThreadId);
+        if (task !== undefined && task.result !== null) {
+          return false;
+        }
+      }
+      return true;
+    });
+
   const evaluateUnfinishedWorkContinuation = (
     threadId: ThreadId,
     completedRunId: RunId,
@@ -15169,38 +15261,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return "held" as const;
     });
     return Effect.gen(function* () {
-      const initialThread = yield* projectionStore.getThread(threadId);
-      if (
-        initialThread.runtimeMode !== "full-access" ||
-        initialThread.interactionMode === "plan" ||
-        initialThread.archivedAt !== null ||
-        initialThread.deletedAt != null ||
-        initialThread.purpose === "advisor" ||
-        initialThread.routing?.taskClass === "review" ||
-        initialThread.routing?.reviewFamily !== undefined
-      ) {
+      const eligibility = yield* resolveUnfinishedWorkThreadEligibility(threadId);
+      if (eligibility === null) {
         return "none" as const;
       }
-      const projectOption = yield* projects.get(initialThread.projectId);
-      if (Option.isNone(projectOption)) {
-        return "none" as const;
-      }
-      const projectSettings = projectOption.value.workspaceSettings;
-      const coordinatorThreadId = projectSettings?.coordinatorThreadId ?? null;
-      const effectiveCoordinatorThreadId =
-        coordinatorThreadId ?? `project-coordinator:${initialThread.projectId}`;
-      const threadDefersToParent = (candidate: typeof initialThread) =>
-        defersPullRequestWatchToParent(candidate) &&
-        (coordinatorThreadId == null || candidate.lineage.parentThreadId !== coordinatorThreadId);
-      if (
-        projectSettings?.paused === true ||
-        projectSettings?.archived === true ||
-        threadDefersToParent(initialThread) ||
-        String(initialThread.id).startsWith("project-coordinator:") ||
-        initialThread.id === effectiveCoordinatorThreadId
-      ) {
-        return "none" as const;
-      }
+      const { projectSettings, effectiveCoordinatorThreadId, threadDefersToParent } = eligibility;
       if (yield* updateHold.isHeld) {
         return yield* holdForUpdate;
       }
@@ -15567,6 +15632,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* removePersistedHeldUnfinishedContinuation(threadId, completedRunId);
       }
       if (outcome === "none") {
+        markUnfinishedWorkRunSettled(completedRunId);
         yield* finalizeCompletedRunAfterContinuation(threadId, completedRunId, parentThreadId);
       }
     });
@@ -15702,6 +15768,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           parentThreadId,
         );
         if (outcome === "none") {
+          markUnfinishedWorkRunSettled(completedRunPayload.id);
           yield* finalizeCompletedRunAfterContinuation(
             threadId,
             completedRunPayload.id,
@@ -15879,6 +15946,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }
               if (!deferredForContinuation) {
                 if (thread !== null && thread.latestRunId !== null) {
+                  markUnfinishedWorkRunSettled(thread.latestRunId);
                   yield* finalizeCompletedRunAfterContinuation(
                     threadId,
                     thread.latestRunId,
@@ -15926,6 +15994,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 yield* removePersistedHeldUnfinishedContinuation(threadId, completedRunId);
               }
               if (outcome === "none") {
+                markUnfinishedWorkRunSettled(completedRunId);
                 yield* finalizeCompletedRunAfterContinuation(
                   threadId,
                   completedRunId,
@@ -16023,6 +16092,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (progress.state !== "result_available") return true;
       if (progress.resultRun === undefined) return false;
       if (yield* childAwaitsRestartContinuation(child.runs, progress.resultRun)) return true;
+      if (yield* childAwaitsUnfinishedWorkContinuation(childThreadId, progress.resultRun)) {
+        return true;
+      }
       // A move into its worktree holds the result for the continuation too.
       return (yield* movedChildHoldMs(childThreadId, child.runs, progress.resultRun)) !== undefined;
     }).pipe(

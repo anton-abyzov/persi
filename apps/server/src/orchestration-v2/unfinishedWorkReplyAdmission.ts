@@ -293,6 +293,31 @@ export function replyStatesExternalWaitOrOwnership(
   );
 }
 
+const SUPPRESSED_INCREMENT_OR_TASK_REF =
+  /(?:^|[^\p{L}\p{N}_])(?:t-\d+|tasks?\s+\d+|(?:the|this|that|our|bound|previous|prior|older|stopped|paused|halted)\s+increment|increment(?:\s+#?\d{4,}[a-z]?(?:-[a-z0-9-]+)*|\s+tasks?)?)(?=$|[^\p{L}\p{N}_])/iu;
+
+function sentenceRefersToSuppressedIncrementOrTask(
+  sentence: string,
+  stoppedIncrementId?: string | undefined,
+): boolean {
+  if (SUPPRESSED_INCREMENT_OR_TASK_REF.test(sentence)) return true;
+  if (stoppedIncrementId !== undefined && stoppedIncrementId.length > 0) {
+    const lower = sentence.toLowerCase();
+    if (lower.includes(stoppedIncrementId.toLowerCase())) return true;
+    const match = /^(\d{4,}[a-z]?)(?:-|$)/iu.exec(stoppedIncrementId);
+    if (match?.[1] !== undefined && new RegExp(`\\b${match[1]}\\b`, "iu").test(sentence)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function clauseContainingIndex(sentence: string, index: number): string {
+  const start = sentence.lastIndexOf(";", index);
+  const end = sentence.indexOf(";", index);
+  return sentence.slice(start === -1 ? 0 : start + 1, end === -1 ? sentence.length : end).trim();
+}
+
 function sentenceNamesOutsideIncrement(
   sentence: string,
   activeIncrementIds?: ReadonlySet<string> | undefined,
@@ -308,7 +333,11 @@ function sentenceNamesOutsideIncrement(
 
 function hasUnnegatedUnfinishedSentence(
   cleaned: string,
-  activeIncrementIds?: ReadonlySet<string> | undefined,
+  options?: {
+    readonly activeIncrementIds?: ReadonlySet<string> | undefined;
+    readonly suppressStoppedIncrementAdmissions?: boolean | undefined;
+    readonly stoppedIncrementId?: string | undefined;
+  },
 ): boolean {
   const sentences = cleaned
     .split(/(?<=[.!?])\s+|\n+/u)
@@ -323,7 +352,7 @@ function hasUnnegatedUnfinishedSentence(
     if (BLOCKED_OR_EXTERNAL_FAILURE_CAUSE.test(sentence)) continue;
     if (SCHEDULED_OR_BACKGROUND_COMPLETION.test(sentence)) continue;
     if (OUTSIDE_ASSIGNMENT_UNFINISHED_SENTENCE.test(sentence)) continue;
-    if (sentenceNamesOutsideIncrement(sentence, activeIncrementIds)) continue;
+    if (sentenceNamesOutsideIncrement(sentence, options?.activeIncrementIds)) continue;
     const prevSentence = index > 0 ? sentences[index - 1]! : "";
     const nextSentence = index + 1 < sentences.length ? sentences[index + 1]! : "";
     if (
@@ -338,6 +367,15 @@ function hasUnnegatedUnfinishedSentence(
     }
     const match = EXPLICIT_UNFINISHED_DELIVERABLE.exec(sentence);
     if (match === null) continue;
+    if (
+      options?.suppressStoppedIncrementAdmissions === true &&
+      sentenceRefersToSuppressedIncrementOrTask(
+        clauseContainingIndex(sentence, match.index),
+        options.stoppedIncrementId,
+      )
+    ) {
+      continue;
+    }
     const prefix = sentence.slice(0, match.index);
     if (
       SENTENCE_PRIOR_NEGATOR.test(prefix) ||
@@ -352,7 +390,13 @@ function hasUnnegatedUnfinishedSentence(
   return false;
 }
 
-export function hasExplicitPrematureStop(cleaned: string): boolean {
+export function hasExplicitPrematureStop(
+  cleaned: string,
+  options?: {
+    readonly suppressStoppedIncrementAdmissions?: boolean | undefined;
+    readonly stoppedIncrementId?: string | undefined;
+  },
+): boolean {
   const sentences = cleaned
     .split(/(?<=[.!?])\s+|\n+/u)
     .map((sentence) => sentence.trim())
@@ -362,6 +406,15 @@ export function hasExplicitPrematureStop(cleaned: string): boolean {
     if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) continue;
     const match = EXPLICIT_PREMATURE_STOP.exec(sentence);
     if (match === null) continue;
+    if (
+      options?.suppressStoppedIncrementAdmissions === true &&
+      sentenceRefersToSuppressedIncrementOrTask(
+        clauseContainingIndex(sentence, match.index),
+        options.stoppedIncrementId,
+      )
+    ) {
+      continue;
+    }
     const prefix = sentence.slice(0, match.index);
     if (REPORTED_SOURCE_STATEMENT.test(prefix)) continue;
     return true;
@@ -374,6 +427,8 @@ export function detectUnfinishedWorkAdmission(
   options?: {
     readonly requireExplicitPrematureStop?: boolean | undefined;
     readonly activeIncrementIds?: ReadonlySet<string> | undefined;
+    readonly suppressStoppedIncrementAdmissions?: boolean | undefined;
+    readonly stoppedIncrementId?: string | undefined;
   },
 ): UnfinishedWorkAdmission {
   const cleaned = stripNonProseForAdmission(assistantText ?? "");
@@ -390,7 +445,7 @@ export function detectUnfinishedWorkAdmission(
   ) {
     return { matched: false, preservesPublicationHold: false };
   }
-  const explicitPrematureStop = hasExplicitPrematureStop(cleaned);
+  const explicitPrematureStop = hasExplicitPrematureStop(cleaned, options);
   if (options?.requireExplicitPrematureStop === true) {
     return {
       matched: explicitPrematureStop,
@@ -400,8 +455,7 @@ export function detectUnfinishedWorkAdmission(
   if (!explicitPrematureStop && REVIEW_REPORT_CONTEXT.test(cleaned)) {
     return { matched: false, preservesPublicationHold: false };
   }
-  const matched =
-    explicitPrematureStop || hasUnnegatedUnfinishedSentence(cleaned, options?.activeIncrementIds);
+  const matched = explicitPrematureStop || hasUnnegatedUnfinishedSentence(cleaned, options);
   return {
     matched,
     preservesPublicationHold: matched && PUBLICATION_HOLD_PATTERN.test(cleaned),

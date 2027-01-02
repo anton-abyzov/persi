@@ -479,3 +479,280 @@ it.effect(
       }).pipe(Effect.scoped, Effect.provide(makeBootLayer(secondBootHold)));
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(layerDatabase, NodeServices.layer))),
 );
+
+it.effect(
+  "keeps delegatedTaskResultPending true while a coordinator worker's unfinished-work continuation is held or running, then settles with the final report",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const hold = yield* Hold.ServiceUpdateHold;
+      runEnded.value = false;
+
+      const coordinatorThreadId = ThreadId.make(`project-coordinator:${projectId}`);
+      const childThreadId = ThreadId.make("thread:delegated-unfinished-after-hold");
+      const taskId = NodeId.make("node:delegated-unfinished-after-hold");
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-coordinator:delegated-unfinished-after-hold"),
+        threadId: coordinatorThreadId,
+        projectId,
+        title: "Coordinator",
+        modelSelection: { instanceId, model: "gpt-5.1-codex" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("message:coordinator:delegated-unfinished-after-hold"),
+        threadId: coordinatorThreadId,
+        messageId: MessageId.make("message:coordinator:delegated-unfinished-after-hold"),
+        createdBy: "user",
+        creationSource: "web",
+        text: "Coordinate all chapters",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const coordinatorRun = (yield* orchestrator.getThreadProjection(coordinatorThreadId))
+        .runs[0]!;
+      const now = yield* DateTime.now;
+
+      yield* sink.write({
+        commandId: CommandId.make("seed-delegated-child:unfinished-after-hold"),
+        events: [
+          {
+            id: EventId.make("event:delegated-unfinished-after-hold:thread"),
+            type: "thread.created" as const,
+            threadId: childThreadId,
+            occurredAt: now,
+            payload: {
+              createdBy: "agent" as const,
+              creationSource: "server" as const,
+              id: childThreadId,
+              projectId,
+              title: "Delegated unfinished worker",
+              providerInstanceId: instanceId,
+              modelSelection: { instanceId, model: "gpt-5.1-codex" },
+              runtimeMode: "full-access" as const,
+              interactionMode: "default" as const,
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: {
+                parentThreadId: coordinatorThreadId,
+                relationshipToParent: "subagent" as const,
+                rootThreadId: coordinatorThreadId,
+              },
+              forkedFrom: { type: "node" as const, nodeId: taskId },
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          },
+          {
+            id: EventId.make("event:delegated-unfinished-after-hold:task"),
+            type: "subagent.updated" as const,
+            threadId: coordinatorThreadId,
+            runId: coordinatorRun.id,
+            nodeId: taskId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              id: taskId,
+              threadId: coordinatorThreadId,
+              runId: coordinatorRun.id,
+              parentNodeId: coordinatorRun.rootNodeId!,
+              origin: "app_owned" as const,
+              createdBy: "agent" as const,
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: instanceId,
+              providerThreadId: null,
+              childThreadId,
+              nativeTaskRef: null,
+              prompt: "Finish all chapters",
+              title: null,
+              model: null,
+              completionWake: "always" as const,
+              status: "running" as const,
+              result: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("message:delegated-unfinished-after-hold:0"),
+        threadId: childThreadId,
+        messageId: MessageId.make("message:delegated-unfinished-after-hold:0"),
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: coordinatorThreadId,
+        text: "Finish all chapters",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+
+      const firstRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      const expectedMessageId = unfinishedWorkMessageIdFor(firstRun.id);
+      yield* hold.acquire({ draining: true });
+
+      const continued = yield* sink
+        .stream({ afterSequence: yield* sink.latestSequence(), eventType: "run.created" })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.threadId === childThreadId &&
+              stored.event.type === "run.created" &&
+              String(stored.event.payload.userMessageId) === expectedMessageId,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+
+      runEnded.value = true;
+      yield* sink.write({
+        commandId: CommandId.make("complete:delegated-unfinished-after-hold:1"),
+        events: [
+          {
+            id: EventId.make("item:delegated-unfinished-after-hold:1"),
+            type: "turn-item.updated" as const,
+            threadId: childThreadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:delegated-unfinished-after-hold:1"),
+              threadId: childThreadId,
+              runId: firstRun.id,
+              nodeId: firstRun.rootNodeId ?? NodeId.make("root:delegated-unfinished-after-hold:1"),
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed" as const,
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "assistant_message" as const,
+              messageId: MessageId.make("assistant:delegated-unfinished-after-hold:1"),
+              text: "I stopped prematurely; chapters 3-6 remain unfinished.",
+              streaming: false,
+            },
+          },
+          {
+            id: EventId.make("completed:delegated-unfinished-after-hold:1"),
+            type: "run.updated" as const,
+            threadId: childThreadId,
+            runId: firstRun.id,
+            occurredAt: now,
+            payload: { ...firstRun, status: "completed", completedAt: now },
+          },
+        ],
+      });
+
+      yield* Deferred.await(
+        (hold as unknown as { readonly continuationHeld: Deferred.Deferred<void> })
+          .continuationHeld,
+      );
+      yield* Effect.yieldNow;
+
+      // While the service update hold defers continuation, the partial report must NOT look final.
+      assert.isTrue(yield* orchestrator.delegatedTaskResultPending(childThreadId));
+      const parentWhileHeld = yield* orchestrator.getThreadProjection(coordinatorThreadId);
+      const taskWhileHeld = parentWhileHeld.subagents.find((entry) => entry.id === taskId)!;
+      assert.isNull(taskWhileHeld.result);
+
+      yield* hold.release("cancelled");
+      yield* Fiber.join(continued);
+
+      // Continuation run is now active; result is still pending.
+      assert.isTrue(yield* orchestrator.delegatedTaskResultPending(childThreadId));
+      const secondRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+        (run) => String(run.userMessageId) === expectedMessageId,
+      )!;
+      assert.isDefined(secondRun);
+
+      const finalizedOnParent = yield* sink
+        .stream({ afterSequence: yield* sink.latestSequence(), eventType: "subagent.updated" })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.threadId === coordinatorThreadId &&
+              stored.event.type === "subagent.updated" &&
+              stored.event.payload.id === taskId &&
+              stored.event.payload.result !== null,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+
+      yield* sink.write({
+        commandId: CommandId.make("complete:delegated-unfinished-after-hold:2"),
+        events: [
+          {
+            id: EventId.make("item:delegated-unfinished-after-hold:2"),
+            type: "turn-item.updated" as const,
+            threadId: childThreadId,
+            runId: secondRun.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:delegated-unfinished-after-hold:2"),
+              threadId: childThreadId,
+              runId: secondRun.id,
+              nodeId: secondRun.rootNodeId ?? NodeId.make("root:delegated-unfinished-after-hold:2"),
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed" as const,
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "assistant_message" as const,
+              messageId: MessageId.make("assistant:delegated-unfinished-after-hold:2"),
+              text: "All chapters 1-6 are finished and verified.",
+              streaming: false,
+            },
+          },
+          {
+            id: EventId.make("completed:delegated-unfinished-after-hold:2"),
+            type: "run.updated" as const,
+            threadId: childThreadId,
+            runId: secondRun.id,
+            occurredAt: now,
+            payload: {
+              ...secondRun,
+              status: "completed",
+              startedAt: secondRun.startedAt ?? now,
+              completedAt: now,
+            },
+          },
+        ],
+      });
+
+      yield* Fiber.join(finalizedOnParent);
+      assert.isFalse(yield* orchestrator.delegatedTaskResultPending(childThreadId));
+      const parentAfterFinal = yield* orchestrator.getThreadProjection(coordinatorThreadId);
+      const taskAfterFinal = parentAfterFinal.subagents.find((entry) => entry.id === taskId)!;
+      assert.equal(taskAfterFinal.result, "All chapters 1-6 are finished and verified.");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
