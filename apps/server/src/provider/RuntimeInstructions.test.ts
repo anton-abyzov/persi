@@ -381,7 +381,7 @@ describe("buildRuntimeInstructions", () => {
         model: "claude-opus-5-5",
         responseStyle,
       });
-      expect(instructions.length).toBeLessThanOrEqual(7_257);
+      expect(instructions.length).toBeLessThanOrEqual(7_178);
     }
   });
 

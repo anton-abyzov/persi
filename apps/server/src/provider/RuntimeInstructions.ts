@@ -168,7 +168,7 @@ export function headlessChildProcessEnvironment(options: {
 
 export const STUDIO_HEADLESS_INSTRUCTIONS = `<browser_automation>
 Run every automated browser check, screenshot, recording and scraper headless (headless: true; Python headless=True) and save evidence to files. Never fall back to a visible browser, Inspector, DevTools or the user's own browser without the user's approval. Stop only processes you started, by PID. Pass this rule to agents you delegate to.
-For a temporary read-only recording, preflight first. Fix the authorized scope, shots and deadline. Recheck pending shots after each take, finish in-scope work without asking again, then revoke and verify. Revoke immediately on Stop, expiry, failure or scope change. Never wait idle or reuse consent for a new login. In Persi's repo use scripts/computer-use/capture-shots.mjs.
+For temporary read-only recording, fix the approved scope, shots and deadline. Recheck pending shots after each take. Finish authorized work without asking again, then revoke and verify. Revoke immediately on Stop, expiry, failure or scope change. Never wait idle or reuse consent for a new login.
 </browser_automation>`;
 
 /**

@@ -15,6 +15,7 @@ export async function captureShots({
   revoke,
 }) {
   let timer;
+  let captureFailure;
   const lifetime = new AbortController();
   try {
     const remaining = expiresAt - Date.now();
@@ -68,9 +69,27 @@ export async function captureShots({
       await run((signal) => capture(next, signal));
       done.add(next);
     }
+  } catch (error) {
+    captureFailure = { error };
+    throw error;
   } finally {
     clearTimeout(timer);
     lifetime.abort();
+    await revokeSession(revoke, captureFailure);
+  }
+}
+
+async function revokeSession(revoke, captureFailure) {
+  try {
     await revoke();
+  } catch (error) {
+    if (!captureFailure) throw error;
+    throw new AggregateError(
+      [captureFailure.error, error],
+      "Recording and revocation both failed",
+      {
+        cause: error,
+      },
+    );
   }
 }

@@ -94,3 +94,28 @@ test("reports a failed revocation instead of claiming success", async () => {
   };
   await NodeAssert.rejects(captureShots(session), /Revoke failed/);
 });
+
+test("reports both Stop and failed revocation without waiting for a late take", async () => {
+  const { session, stop, calls, pending } = fixture();
+  const late = Promise.withResolvers();
+  const stopped = new Error("Stopped");
+  const failed = new Error("Could not verify revocation");
+  pending.shots.push("details");
+  session.capture = (shot) => {
+    calls.push(shot);
+    stop.abort(stopped);
+    return late.promise;
+  };
+  session.revoke = () => {
+    calls.push("revoked");
+    throw failed;
+  };
+  await NodeAssert.rejects(captureShots(session), (error) => {
+    NodeAssert.ok(error instanceof AggregateError);
+    NodeAssert.deepEqual(error.errors, [stopped, failed]);
+    return true;
+  });
+  late.resolve();
+  await late.promise;
+  NodeAssert.deepEqual(calls, ["overview", "revoked"]);
+});
