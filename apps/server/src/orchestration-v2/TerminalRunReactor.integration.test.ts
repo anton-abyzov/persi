@@ -690,5 +690,4 @@ it.effect(
         );
       }),
     ).pipe(Effect.provide(layerTest)),
-  10000,
 );
