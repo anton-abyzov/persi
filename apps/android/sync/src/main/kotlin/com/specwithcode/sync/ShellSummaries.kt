@@ -123,8 +123,15 @@ object ShellSummaries {
                     settling == other.settling && minute == other.minute && filter == other.filter
         }
 
-        /** [until]: when rows made with no new shell may next change with time alone; null when they will not. */
-        private class TopLevel(val key: TopLevelKey, val value: Map<String, List<ThreadSummary>>, val until: Instant?)
+        /** A clock correction may put a snooze or receipt back on the other side of its deadline. */
+        private class TopLevel(
+            val key: TopLevelKey,
+            val value: Map<String, List<ThreadSummary>>,
+            val computedAt: Instant,
+            val until: Instant?,
+        ) {
+            fun validAt(now: Instant) = now >= computedAt && (until == null || now < until)
+        }
 
         // Remember absent peers and hidden destinations too. Their first appearance changes
         // placement or hides a handoff source even if the source snapshot never changes.
@@ -158,8 +165,8 @@ object ShellSummaries {
             until: () -> Instant?,
             compute: () -> Map<String, List<ThreadSummary>>,
         ): Map<String, List<ThreadSummary>> {
-            topLevel[key.environmentId]?.takeIf { it.key.matches(key) && (it.until == null || now < it.until) }?.let { return it.value }
-            return compute().also { topLevel[key.environmentId] = TopLevel(key, it, until()) }
+            topLevel[key.environmentId]?.takeIf { it.key.matches(key) && it.validAt(now) }?.let { return it.value }
+            return compute().also { topLevel[key.environmentId] = TopLevel(key, it, now, until()) }
         }
 
         /**

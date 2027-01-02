@@ -1,5 +1,10 @@
 package com.specwithcode.sync
 
+import com.specwithcode.wire.LogicalProject
+import com.specwithcode.wire.MachineColor
+import com.specwithcode.wire.ProjectWorkspaceSettings
+import com.specwithcode.wire.RepositoryIdentity
+import com.specwithcode.wire.ThreadMoveLink
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -82,7 +87,7 @@ class ShellSummariesCacheTest {
 
     @Test fun aPreviouslyMissingHandoffDestinationCanAppearAndDisappear() {
         val cache = ShellSummaries.Cache()
-        val move = com.specwithcode.wire.ThreadMoveLink("target", "proj_1", kind = "handoff", environmentId = "peer")
+        val move = ThreadMoveLink("target", "proj_1", kind = "handoff", environmentId = "peer")
         val source = ShellSummaries.Machine("source", "Source", true, TestData.shell(threads = listOf(TestData.thread().copy(movedTo = move))))
         val peer = ShellSummaries.Machine("peer", "Peer", true, TestData.shell(threads = listOf(TestData.thread(id = "target"))))
         fun shown(vararg machines: ShellSummaries.Machine): List<String> {
@@ -98,16 +103,60 @@ class ShellSummariesCacheTest {
         assertEquals(listOf("thr_1"), shown(source))
     }
 
+    @Test fun aHandoffHidesItsSourceOnlyWhileTheDestinationIsListedOnALinkedPeer() {
+        val cache = ShellSummaries.Cache()
+        val app = TestData.project("app", root = "/app", identity = RepositoryIdentity(canonicalKey = "github.com/example/app", rootPath = "/app"))
+        val linked = app.copy(workspaceSettings = ProjectWorkspaceSettings(logicalProject = LogicalProject("link", "App", "c")))
+        val other = TestData.project("other", root = "/other")
+        val move = ThreadMoveLink("target", "app", kind = "handoff", environmentId = "peer")
+        val source = TestData.thread("source", "app").copy(movedTo = move)
+        val home = ShellSummaries.Machine("home", "Home", true, TestData.shell(threads = listOf(source), projects = listOf(app)))
+        fun shown(project: String): String {
+            val shell = TestData.shell(threads = listOf(TestData.thread("target", project)), projects = listOf(linked, other))
+            val fleet = listOf(home, ShellSummaries.Machine("peer", "Peer", true, shell))
+            val cached = ShellSummaries.build(fleet, cache = cache, home = setOf("home"), now = now)
+            assertEquals(ShellSummaries.build(fleet, home = setOf("home"), now = now), cached)
+            return cached.recentThreads.single().ref.threadId
+        }
+        assertEquals("source", shown("other"))
+        assertEquals("target", shown("app"))
+        assertEquals("source", shown("other"))
+    }
+
+    @Test fun peerMetadataChangesOnlyInvalidateReferencingRows() {
+        val cache = ShellSummaries.Cache()
+        val fleet = listOf(machine("env-a", "Home", 1), ShellSummaries.Machine("local", "Local", true, TestData.shell()))
+        fun rows(name: String, nickname: String? = null, color: MachineColor = MachineColor.Teal, unrelated: String = "Other"): List<ThreadSummary> {
+            val names = mapOf("env-b" to name, "third" to unrelated)
+            val nicknames = if (nickname == null) emptyMap() else mapOf("env-b" to nickname)
+            val colors = mapOf("env-b" to color)
+            fun build(c: ShellSummaries.Cache?) = ShellSummaries.build(fleet, cache = c, names = names, nicknames = nicknames, now = now, colors = colors)
+            val result = build(cache)
+            assertEquals(build(null), result)
+            return result.recentThreads.sortedBy { it.ref.environmentId }
+        }
+        val first = rows("Worker")
+        val renamed = rows("Peer")
+        assertNotSame(first.first(), renamed.first())
+        val named = rows("Peer", "Laptop")
+        assertNotSame(renamed.first(), named.first())
+        val colored = rows("Peer", "Laptop", MachineColor.Orange)
+        assertEquals(MachineColor.Orange, colored.first().placement.runsOnColor)
+        assertSame(first.last(), colored.last())
+        assertSame(colored.first(), rows("Peer", "Laptop", MachineColor.Orange, "Elsewhere").first())
+    }
+
     @Test fun aSnoozeEndingChangesTheStateWithNoShellChange() {
         val cache = ShellSummaries.Cache()
         val snoozed = TestData.thread(id = "thr_1").copy(snoozedUntil = now.plusSeconds(30))
         val a = ShellSummaries.Machine("env-a", "Mac Studio", online = true, snapshot = TestData.shell(threads = listOf(snoozed)))
         fun state(at: Instant) = ShellSummaries.build(listOf(a), cache = cache, now = at).recentThreads.single().state
         assertEquals(CanonicalState.Paused, state(now))
-        // The same shells a minute later: the cached rows must not keep the ended snooze.
-        val later = now.plusSeconds(90)
+        // Both sides of the deadline are in one minute, including a backwards clock correction.
+        val later = now.plusSeconds(31)
         assertEquals(ShellSummaries.build(listOf(a), now = later).recentThreads.single().state, state(later))
         assertNotEquals(CanonicalState.Paused, state(later))
+        assertEquals(CanonicalState.Paused, state(now.plusSeconds(29)))
     }
 
     @Test fun recentsLeaveOutCoordinatorWorkersThatTheProjectStillLists() {
@@ -124,11 +173,11 @@ class ShellSummariesCacheTest {
     @Test fun rowsCarryTheirMachinesColour() {
         val a = machine("env-a", "Mac Studio", 2)
         val b = machine("env-b", "MacBook", 1)
-        val colors = mapOf("env-a" to com.specwithcode.wire.MachineColor.Teal, "env-b" to com.specwithcode.wire.MachineColor.Orange)
+        val colors = mapOf("env-a" to MachineColor.Teal, "env-b" to MachineColor.Orange)
         val rows = ShellSummaries.build(listOf(a, b), now = now, colors = colors).recentThreads
         val moved = rows.first { it.ref == ThreadRef("env-a", "thr_1") }
         // It lives on env-a and runs on env-b.
-        assertEquals(com.specwithcode.wire.MachineColor.Teal, moved.placement.ownerColor)
-        assertEquals(com.specwithcode.wire.MachineColor.Orange, moved.placement.runsOnColor)
+        assertEquals(MachineColor.Teal, moved.placement.ownerColor)
+        assertEquals(MachineColor.Orange, moved.placement.runsOnColor)
     }
 }

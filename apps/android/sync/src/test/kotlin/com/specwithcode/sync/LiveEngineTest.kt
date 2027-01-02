@@ -129,6 +129,8 @@ class LiveEngineTest {
     /** Open `voice.liveStream` streams: the peer and the request id. */
     private val liveStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
 
+    @Volatile private var holdShellMarker = false
+
     /** Open `subscribeShell` streams: the peer and the request id. */
     private val shellStreams = CopyOnWriteArrayList<Pair<FakeMachineSocket, String>>()
 
@@ -251,7 +253,7 @@ class LiveEngineTest {
                         }
                         "orchestration.subscribeShell" -> {
                             shellStreams += this to id
-                            chunk(webSocket, id, """[{"kind":"synchronized"}]""")
+                            if (!holdShellMarker) chunk(webSocket, id, """[{"kind":"synchronized"}]""")
                         }
                         // A deleted thread has no stream, as the server refuses it.
                         "orchestration.subscribeThread" -> if (payload["threadId"]?.jsonPrimitive?.content in missingThreads) {
@@ -2289,10 +2291,34 @@ class LiveEngineTest {
     }
 
     @Test
+    fun secondSocketNeedsItsOwnMarker() = runBlocking {
+        configExtra = ""","shellResumeCompletionMarker":true"""
+        val (live, model) = start()
+        val first = eventually { model.machines.singleOrNull()?.caughtUpAt }
+        holdShellMarker = true
+        peers.first().socket?.close(1001, "going away")
+        val (peer, id) = eventually { shellStreams.getOrNull(1) }
+        val waiting = withContext(live.engineDispatcher) {
+            live.publishNow()
+            model.machines.single()
+        }
+        assertEquals(MachineStatus.Connected, waiting.status)
+        assertTrue(waiting.isStale)
+        assertNull(waiting.caughtUpAt)
+        assertTrue(model.recentThreads.isNotEmpty())
+        peer.push(id, """[{"kind":"synchronized"}]""")
+        eventually { model.machines.singleOrNull()?.takeIf { !it.isStale && it.caughtUpAt != null && it.caughtUpAt != first } }
+        Unit
+    }
+
+    @Test
     fun aServerWithoutTheMarkerStillMarksTheListCaughtUp() = runBlocking {
+        holdShellMarker = true
         val (_, model) = start()
-        // Notifications are cleared only against a list known to be current.
-        eventually { model.value.machines.singleOrNull()?.takeIf { it.caughtUpAt != null } }
+        val first = eventually { model.machines.singleOrNull()?.caughtUpAt }
+        eventually { shellStreams.firstOrNull() }.first.socket?.close(1001, "going away")
+        eventually { shellStreams.getOrNull(1) }
+        eventually { model.machines.singleOrNull()?.takeIf { !it.isStale && it.caughtUpAt != null && it.caughtUpAt != first } }
         Unit
     }
 
