@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 
 import * as RelayDb from "../db.ts";
 import { relayAccountDeletions, relayLiveActivities } from "../persistence/schema.ts";
-import { layerSqliteRelayDb } from "../testing/sqliteD1.ts";
+import { layerSqliteRelayDb, makeSqliteD1 } from "../testing/sqliteD1.ts";
 import * as LiveActivities from "./LiveActivities.ts";
 
 const aggregate: RelayAgentActivityAggregateState = {
@@ -92,6 +92,32 @@ describe("LiveActivities", () => {
       });
     }).pipe(Effect.provide(layerSqlite())),
   );
+
+  it.effect("leaves a Live Activity push token where it is when the new registration fails", () => {
+    const { database, d1 } = makeSqliteD1();
+    return Effect.gen(function* () {
+      const liveActivities = yield* LiveActivities.LiveActivities;
+      yield* liveActivities.register({ userId: "user-2", registration });
+      database.exec(`create trigger refuse_user_1 before insert on relay_live_activities
+        when new.user_id = 'user-1' begin select raise(abort, 'refused'); end`);
+      const error = yield* Effect.flip(liveActivities.register({ userId: "user-1", registration }));
+      expect(error._tag).toBe("LiveActivityRegistrationPersistenceError");
+      const kept = yield* stored;
+      expect(Object.keys(kept)).toEqual(["user-2"]);
+      expect(kept["user-2"]).toMatchObject({
+        activityPushToken: "activity-push-token",
+        remoteStartedAt: expect.any(String),
+        endedAt: null,
+      });
+
+      // The retry that succeeds moves it.
+      database.exec("drop trigger refuse_user_1");
+      yield* liveActivities.register({ userId: "user-1", registration });
+      const moved = yield* stored;
+      expect(moved["user-1"]).toMatchObject({ activityPushToken: "activity-push-token" });
+      expect(moved["user-2"]).toMatchObject({ activityPushToken: null });
+    }).pipe(Effect.provide(LiveActivities.layer.pipe(Layer.provideMerge(layerSqliteRelayDb(d1)))));
+  });
 
   it.effect("preserves ended state when a delayed update delivery is marked", () =>
     Effect.gen(function* () {

@@ -43,11 +43,13 @@ export class HeldHooks extends Context.Service<
       endpointKey: string,
     ) => Effect.Effect<HookEndpoint | null, PersistenceError>;
     /**
-     * Whether an active managed link still owns the endpoint key, ready or not:
-     * a machine that shut down released its tunnel but keeps its link, and what
-     * is held for it must stay.
+     * Whether an active managed link still owns the endpoint key and still opts
+     * in to holding, ready or not: a machine that shut down released its tunnel
+     * but keeps its link, and what is held for it must stay.
      */
-    readonly hasLink: (endpointKey: string) => Effect.Effect<boolean, PersistenceError>;
+    readonly holdState: (
+      endpointKey: string,
+    ) => Effect.Effect<"holding" | "off" | "unlinked", PersistenceError>;
     /**
      * Saves an environment's opt-in. Opting out also drops what is already held,
      * rather than delivering it later to an environment that said it does not
@@ -105,9 +107,11 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const hasLink: HeldHooks["Service"]["hasLink"] = Effect.fn("relay.hooks.has_link")(
+  const holdState: HeldHooks["Service"]["holdState"] = Effect.fn("relay.hooks.hold_state")(
     function* (endpointKey) {
-      return (yield* findLinked(endpointKey)) !== null;
+      const linked = yield* findLinked(endpointKey);
+      if (linked === null) return "unlinked" as const;
+      return linked.link.holdWebhooksWhileOffline ? ("holding" as const) : ("off" as const);
     },
   );
 
@@ -156,7 +160,7 @@ const make = Effect.gen(function* () {
     return pending;
   });
 
-  return HeldHooks.of({ resolveEndpoint, hasLink, setHoldWhileOffline, wake });
+  return HeldHooks.of({ resolveEndpoint, holdState, setHoldWhileOffline, wake });
 });
 
 export const layer = Layer.effect(HeldHooks, make);

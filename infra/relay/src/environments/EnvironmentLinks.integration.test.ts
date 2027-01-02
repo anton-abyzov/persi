@@ -13,6 +13,7 @@ import * as RelayDb from "../db.ts";
 import {
   relayAccountDeletions,
   relayAgentActivityRows,
+  relayEnvironmentCredentials,
   relayEnvironmentLinks,
 } from "../persistence/schema.ts";
 import { layerSqliteRelayDb } from "../testing/sqliteD1.ts";
@@ -76,6 +77,62 @@ const rows = Effect.gen(function* () {
     .from(relayEnvironmentLinks)
     .where(eq(relayEnvironmentLinks.environmentId, "env-1"));
   return Object.fromEntries(all.map((row) => [row.userId, row]));
+});
+
+/** Stores a link row as is: linking would end every other account's link to its key. */
+const insertLink = (userId: string, environmentPublicKey: string) =>
+  Effect.gen(function* () {
+    const db = yield* RelayDb.RelayDb;
+    yield* db.insert(relayEnvironmentLinks).values({
+      userId,
+      environmentId: "env-1",
+      environmentPublicKey,
+      endpointHttpBaseUrl: "https://env.example.test",
+      endpointWsBaseUrl: "wss://env.example.test",
+      endpointProviderKind: "cloudflare_tunnel",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+const insertActivity = (environmentPublicKey: string) =>
+  Effect.gen(function* () {
+    const db = yield* RelayDb.RelayDb;
+    yield* db.insert(relayAgentActivityRows).values({
+      environmentId: "env-1",
+      environmentPublicKey,
+      threadId: `thread-of-${environmentPublicKey}`,
+      stateJson: { threadTitle: "Thread" } as never,
+      updatedAt: now,
+      createdAt: now,
+    });
+  });
+
+const storedThreads = Effect.gen(function* () {
+  const db = yield* RelayDb.RelayDb;
+  const kept = yield* db
+    .select({ threadId: relayAgentActivityRows.threadId })
+    .from(relayAgentActivityRows);
+  return kept.map((row) => row.threadId).toSorted();
+});
+
+const insertCredential = (environmentPublicKey: string) =>
+  Effect.gen(function* () {
+    const db = yield* RelayDb.RelayDb;
+    yield* db.insert(relayEnvironmentCredentials).values({
+      credentialId: `credential-of-${environmentPublicKey}`,
+      environmentId: "env-1",
+      environmentPublicKey,
+      credentialHash: `hash-of-${environmentPublicKey}`,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+const activeCredentials = Effect.gen(function* () {
+  const db = yield* RelayDb.RelayDb;
+  const all = yield* db.select().from(relayEnvironmentCredentials);
+  return all.filter((row) => row.revokedAt === null).map((row) => row.credentialId);
 });
 
 /** A fresh database per test; a shared layer would carry rows between tests. */
@@ -180,6 +237,81 @@ describe("EnvironmentLinks on SQLite D1", () => {
       expect(Exit.isFailure(yield* Effect.exit(link("user-a", "key-1")))).toBe(true);
       yield* link("user-b", "key-1");
       expect(Object.keys(yield* rows)).toEqual(["user-b"]);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("ends no other account's link when it refuses an account being deleted", () =>
+    Effect.gen(function* () {
+      const db = yield* RelayDb.RelayDb;
+      yield* insertLink("user-a", "key-1");
+      yield* insertLink("user-b", "key-1");
+      yield* insertActivity("key-1");
+      yield* db.insert(relayAccountDeletions).values({ userId: "user-a", startedAt: now });
+      const exit = yield* Effect.exit(link("user-a", "key-1"));
+      expect(JSON.stringify(exit)).toContain("EnvironmentLinkKeyConflict");
+      const stored = yield* rows;
+      expect(stored["user-a"]?.revokedAt).toBeNull();
+      expect(stored["user-b"]?.revokedAt).toBeNull();
+      expect(yield* storedThreads).toEqual(["thread-of-key-1"]);
+
+      // An account that stays still takes the machine over.
+      yield* link("user-c", "key-1");
+      expect((yield* rows)["user-b"]?.revokedAt).not.toBeNull();
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("deletes the previous account's titles when the machine moves to another", () =>
+    Effect.gen(function* () {
+      yield* link("user-a", "key-1");
+      yield* link("user-c", "key-2");
+      yield* insertActivity("key-1");
+      yield* insertActivity("key-2");
+      yield* link("user-b", "key-1");
+      expect(yield* storedThreads).toEqual(["thread-of-key-2"]);
+
+      // A refresh by the same account keeps what the machine published since.
+      yield* insertActivity("key-1");
+      yield* link("user-b", "key-1");
+      expect(yield* storedThreads).toEqual(["thread-of-key-1", "thread-of-key-2"]);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  // The unlink reads the key first. By the time it writes, another request can
+  // have ended that link and the account can have relinked under a new key.
+  const staleUnlink = Effect.gen(function* () {
+    const links = yield* EnvironmentLinks.EnvironmentLinks;
+    const unlink = links.revokeForUser({
+      userId: "user-a",
+      environmentId: "env-1",
+      environmentPublicKey: "key-1",
+    });
+    yield* link("user-a", "key-1");
+    yield* unlink;
+    yield* link("user-a", "key-2");
+    yield* insertActivity("key-2");
+    yield* insertCredential("key-2");
+    return unlink;
+  });
+
+  it.effect("cleans up the key an unlink revoked, not only the key it was called with", () =>
+    Effect.gen(function* () {
+      const unlink = yield* staleUnlink;
+      yield* insertActivity("key-3");
+      yield* insertCredential("key-3");
+      expect(yield* unlink).toBe(true);
+      expect((yield* rows)["user-a"]?.revokedAt).not.toBeNull();
+      expect(yield* storedThreads).toEqual(["thread-of-key-3"]);
+      expect(yield* activeCredentials).toEqual(["credential-of-key-3"]);
+    }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect("keeps what another account's active link still uses after a stale unlink", () =>
+    Effect.gen(function* () {
+      const unlink = yield* staleUnlink;
+      yield* insertLink("user-b", "key-2");
+      expect(yield* unlink).toBe(true);
+      expect(yield* storedThreads).toEqual(["thread-of-key-2"]);
+      expect(yield* activeCredentials).toEqual(["credential-of-key-2"]);
     }).pipe(Effect.provide(makeLayer())),
   );
 

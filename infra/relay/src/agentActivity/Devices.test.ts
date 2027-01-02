@@ -11,7 +11,7 @@ import {
   relayLiveActivities,
   relayMobileDevices,
 } from "../persistence/schema.ts";
-import { layerSqliteRelayDb } from "../testing/sqliteD1.ts";
+import { layerSqliteRelayDb, makeSqliteD1 } from "../testing/sqliteD1.ts";
 import * as Devices from "./Devices.ts";
 
 const registration: RelayDeviceRegistrationRequest = {
@@ -76,6 +76,34 @@ describe("Devices", () => {
       });
     }).pipe(Effect.provide(Devices.layer.pipe(Layer.provideMerge(layerSqliteRelayDb())))),
   );
+
+  it.effect("leaves APNs tokens where they are when the new registration fails", () => {
+    const { database, d1 } = makeSqliteD1();
+    return Effect.gen(function* () {
+      const devices = yield* Devices.Devices;
+      const db = yield* RelayDb.RelayDb;
+      const tokens = Effect.gen(function* () {
+        const rows = yield* db.select().from(relayMobileDevices);
+        return Object.fromEntries(
+          rows.map((row) => [row.userId, [row.pushToken, row.pushToStartToken]]),
+        );
+      });
+      yield* devices.register({ userId: "user-2", registration });
+      database.exec(`create trigger refuse_user_1 before insert on relay_mobile_devices
+        when new.user_id = 'user-1' begin select raise(abort, 'refused'); end`);
+      const error = yield* Effect.flip(devices.register({ userId: "user-1", registration }));
+      expect(error).toMatchObject({ stage: "upsert-device" });
+      expect(yield* tokens).toEqual({ "user-2": ["apns-device-token", "push-to-start-token"] });
+
+      // The retry that succeeds moves them.
+      database.exec("drop trigger refuse_user_1");
+      yield* devices.register({ userId: "user-1", registration });
+      expect(yield* tokens).toEqual({
+        "user-1": ["apns-device-token", "push-to-start-token"],
+        "user-2": [null, null],
+      });
+    }).pipe(Effect.provide(Devices.layer.pipe(Layer.provideMerge(layerSqliteRelayDb(d1)))));
+  });
 
   it.effect("unregisters APNs state only for the current user device", () => {
     const calls: Array<string> = [];

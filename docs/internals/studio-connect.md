@@ -18,7 +18,9 @@ that environment, with SQLite storage. The object pushes held requests back
 through the tunnel from its alarm, oldest first, and backs off while the
 environment stays away. When the tunnel reconnects, the environment asks the
 relay to deliver right away. Requests are deleted once the environment
-answers, after 24 hours, or when no user has the environment linked. The relay
+answers, after 24 hours, when no user has the environment linked, or when the
+environment opts out. A request still in flight at the opt-out is not held: the
+sender gets the plain proxy's error and can retry. The relay
 still never checks the token; delivery goes through the same environment route.
 Every forward carries `x-studio-relay-delivery-id`, so a request that reached the
 environment before a timeout and is delivered again later runs once
@@ -116,8 +118,9 @@ an owner can finish a deletion that stopped partway. A machine-limit change is
 refused once the marker exists. A thread activity write needs an active link
 instead, because its row names no account. A webhook request held after its link
 ended is cleared by the request that held it, or by the inbox's 24-hour limit if
-that fails. A credential row, which names the machine and not the account, can
-outlive the deletion, but it opens nothing without an active link.
+that fails. Credential rows, which name the machine and not the account, are
+revoked but never removed. They outlive the deletion and open nothing without an
+active link.
 
 Queued push jobs are not purged. The relay drops them when it reads them. A job
 that already failed into a dead-letter queue is not read again. It can hold
@@ -126,10 +129,13 @@ project and thread titles, and stays until the queue's retention ends.
 Unlinking one machine deletes its stored thread activity too, once no active
 link uses its key. The last Live Activity content sent to the account's phones
 can still name its threads until the next delivery, the next registration or
-account deletion. A server sends its snapshot of active threads once per
-process, so after an unlink and relink in one process a thread that was already
-running or waiting stays out of the badge and the Live Activity until its next
-status change or a server restart. A thread still waiting then can alert again.
+account deletion. A machine that links under another account deletes the stored
+thread activity published for the account it leaves. A server sends its snapshot
+of active threads once per process, so after an unlink and relink, or a move to
+another account, in one process a thread that was already running or waiting
+stays out of the badge and the Live Activity until its next published event,
+such as a new status or title, or a server restart. A thread still waiting then
+can alert again.
 
 ## Idle tunnels are reclaimed and recovered
 

@@ -9,8 +9,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { and, eq, isNull, ne, notExists, or, sql } from "drizzle-orm";
-import { QueryBuilder } from "drizzle-orm/sqlite-core";
+import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
+import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 import * as RelayDb from "../db.ts";
 import { accountNotDeleted } from "../persistence/accountNotDeleted.ts";
@@ -327,7 +327,10 @@ const make = Effect.gen(function* () {
             eq(relayEnvironmentLinks.environmentPublicKey, proof.environmentPublicKey),
             ne(relayEnvironmentLinks.userId, input.userId),
             isNull(relayEnvironmentLinks.revokedAt),
-            // Only when the upsert applied: a refused write ends nothing.
+            // Only when the upsert applied: a refused write ends nothing. An
+            // account being deleted can still hold an active row, so the row
+            // alone does not prove that.
+            accountNotDeleted(input.userId),
             sql`EXISTS (
         SELECT 1 FROM ${relayEnvironmentLinks} AS own
         WHERE own.user_id = ${input.userId}
@@ -337,7 +340,23 @@ const make = Effect.gen(function* () {
       )`,
           ),
         );
-      const [applied] = yield* RelayDb.batch(db, [upsertLink, revokeOtherAccounts]).pipe(
+      // The machine's stored titles were published for the account that just
+      // lost it. `changes()` counts the links ended just above, so this stays
+      // directly after that update, and a refresh or a first link keeps them.
+      const deletePreviousActivity = db
+        .delete(relayAgentActivityRows)
+        .where(
+          and(
+            sql`changes() > 0`,
+            eq(relayAgentActivityRows.environmentId, environmentId),
+            eq(relayAgentActivityRows.environmentPublicKey, proof.environmentPublicKey),
+          ),
+        );
+      const [applied] = yield* RelayDb.batch(db, [
+        upsertLink,
+        revokeOtherAccounts,
+        deletePreviousActivity,
+      ]).pipe(
         Effect.mapError(
           (cause) =>
             new EnvironmentLinkUpsertPersistenceError({
@@ -677,16 +696,19 @@ const make = Effect.gen(function* () {
         return rows.length > 0;
       }
       const publicKey = input.environmentPublicKey;
-      const activeLinks = new QueryBuilder()
-        .select({ userId: relayEnvironmentLinks.userId })
-        .from(relayEnvironmentLinks)
-        .where(
-          and(
-            eq(relayEnvironmentLinks.environmentId, input.environmentId),
-            eq(relayEnvironmentLinks.environmentPublicKey, publicKey),
-            isNull(relayEnvironmentLinks.revokedAt),
-          ),
-        );
+      // The caller read its key before this batch, and the account may have
+      // relinked under another one since. The link row still names the key that
+      // is revoked here, so both are cleaned, each only once no account links it.
+      const unlinkedKey = (column: AnySQLiteColumn) => sql`${column} in (
+        ${publicKey},
+        (select own.environment_public_key from ${relayEnvironmentLinks} as own
+          where own.user_id = ${input.userId} and own.environment_id = ${input.environmentId})
+      ) and not exists (
+        select 1 from ${relayEnvironmentLinks} as active_link
+        where active_link.environment_id = ${input.environmentId}
+          and active_link.environment_public_key = ${column}
+          and active_link.revoked_at is null
+      )`;
       // Replaces the old transaction: the batch commits both updates or none.
       // `changes()` is the row count of the link update just before it in the
       // batch, so credentials are revoked only when this call revoked the link.
@@ -697,20 +719,18 @@ const make = Effect.gen(function* () {
           and(
             sql`changes() > 0`,
             eq(relayEnvironmentCredentials.environmentId, input.environmentId),
-            eq(relayEnvironmentCredentials.environmentPublicKey, publicKey),
             isNull(relayEnvironmentCredentials.revokedAt),
-            notExists(activeLinks),
+            unlinkedKey(relayEnvironmentCredentials.environmentPublicKey),
           ),
         );
       // Project and thread titles go once no account links this key any more.
-      // Last in the batch: `changes()` above must still see the link update.
+      // After the credentials: `changes()` above must still see the link update.
       const deleteActivity = db
         .delete(relayAgentActivityRows)
         .where(
           and(
             eq(relayAgentActivityRows.environmentId, input.environmentId),
-            eq(relayAgentActivityRows.environmentPublicKey, publicKey),
-            notExists(activeLinks),
+            unlinkedKey(relayAgentActivityRows.environmentPublicKey),
           ),
         );
       const [rows] = yield* RelayDb.batch(db, [revokeLink, revokeCredentials, deleteActivity]).pipe(
