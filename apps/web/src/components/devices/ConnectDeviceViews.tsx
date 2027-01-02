@@ -267,10 +267,23 @@ export function DeviceApprovalPrompt({
   laterOnMachine?: boolean;
   onApprove: ApproveWithCode;
   onDeny: (requestId: string) => Promise<void>;
-  onLater: () => void;
+  onLater: () => void | Promise<void>;
 }) {
   const tx = useTx();
   const approvalKey = deviceApprovalKey(environmentId ?? machine);
+  const busy = useMachineAction(approvalKey) !== undefined;
+  // Escape, backdrop, close and Later must respect an Allow or Deny that
+  // might still land. Acquire synchronously, even before React re-renders.
+  const defer = async () => {
+    const operation = beginMachineAction(approvalKey, "later");
+    if (!operation) return;
+    try {
+      operation.watch();
+      await onLater();
+    } finally {
+      operation.finish();
+    }
+  };
   const only = requests.length === 1 ? requests[0]! : null;
   if (requests.length === 0) return null;
   const hubOf = (request: ConnectDeviceRequest) =>
@@ -280,9 +293,15 @@ export function DeviceApprovalPrompt({
       ? tx("1 device waiting")
       : tx("{count} devices waiting", { count: requests.length });
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onLater())}>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) void defer();
+      }}
+    >
       <DialogPopup
         className="max-w-md"
+        showCloseButton={!busy}
         data-device-approval-prompt={requests.map((request) => request.id).join(" ")}
       >
         <DialogHeader>
@@ -438,7 +457,7 @@ export function DeviceApprovalPrompt({
               ? ` ${tx("Later hides this request for {machine} across devices.", { machine })}`
               : null}
           </span>
-          <Button variant="outline" size="sm" onClick={onLater}>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => void defer()}>
             {tx("Later")}
           </Button>
         </DialogFooter>

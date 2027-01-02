@@ -6,6 +6,8 @@
 
 - **Fixed: the keyboard stays in the large view while the side panel is open.** When you opened a picture, video or file from a thread whose side panel was open, the keyboard went to a hidden copy of that panel. The first **Escape** then closed the side panel instead of the large view, and screen readers could not reach the view's **Close**. **Escape** now closes the large view and leaves the side panel open.
 
+- **Device approval prompts stay on the requested computer.** Another computer can still review the request in **Settings > Machines** if already allowed. **Later** and closing the dialog wait for an answer in progress, so a second click cannot hide a failed approval.
+
 - **Fixed: project settings show auto-continue as on when it is on.** **Auto-continue this project's threads when limits reset** looked off although **Auto-resume limited threads** in **Settings > Projects > Threads**, on unless you turn it off, already continues every project's threads. The box is now ticked and locked while that setting is on, and says where to change it. How threads continue has not changed.
 
 - **Fixed: the ElevenLabs key you enter on iPhone goes to the computer shown.** With Persi linked across several computers, **Settings > Voice > ElevenLabs voice for replies** named one computer but could read and save the key and voice on another one of yours, the one live talk was using. It now always uses the computer it names, which is the one that speaks the replies. If replies still use the phone's own voice, open this setting and check that the key is saved there.

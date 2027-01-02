@@ -18,9 +18,16 @@ const world = vi.hoisted(() => {
     pending: [] as ConnectDeviceRequest[],
     /** The waiting list of a second machine, for a change of primary machine. */
     otherPending: [] as ConnectDeviceRequest[],
-    primary: "env-m4",
+    primary: "env-oak",
     target: "here" as string | null,
     owner: true,
+    connected: true,
+    primaryUrl: "http://127.0.0.1:4100/",
+    managed: true,
+    approving: null as Promise<void> | null,
+    writes: [] as string[],
+    notices: [] as string[],
+    observed: [] as string[],
     canApprove: true,
     /** A machine whose list cannot be read, and one whose answer is held back. */
     failing: null as string | null,
@@ -52,6 +59,12 @@ const world = vi.hoisted(() => {
   };
 });
 
+vi.mock("../../environments/primary/target", () => ({
+  readPrimaryEnvironmentTarget: () => ({
+    source: world.state.managed ? "desktop-managed" : "window-origin",
+    target: { httpBaseUrl: "http://127.0.0.1:4100/" },
+  }),
+}));
 vi.mock("../../lib/backgroundActivityReporter", async (original) => ({
   ...(await original<typeof import("../../lib/backgroundActivityReporter")>()),
   backgroundActivityClientId: () => "here",
@@ -75,13 +88,13 @@ vi.mock("../../cloud/publicConfig", async (importOriginal) => ({
 }));
 vi.mock("../../confirmDialog", () => ({ requestConfirmDialog: async () => false }));
 vi.mock("../ui/toast", () => ({
-  toastManager: { add: () => undefined },
+  toastManager: { add: ({ title }: { title: string }) => world.state.observed.push(title) },
   stackedThreadToast: (toast: unknown) => toast,
 }));
 vi.mock("../../state/entities", () => ({
   useServerConfigs: () =>
     new Map(
-      ["env-m4", "env-m5"].map((id) => [
+      ["env-oak", "env-elm"].map((id) => [
         id,
         { environment: { capabilities: { deviceApproval: true } } },
       ]),
@@ -95,6 +108,21 @@ vi.mock("../../state/environments", async () => {
   };
   return {
     usePrimaryEnvironmentId: () => useSyncExternalStore(subscribe, () => world.state.primary),
+    usePrimaryEnvironment: () => {
+      const environmentId = useSyncExternalStore(subscribe, () => world.state.primary);
+      useSyncExternalStore(subscribe, () => world.state.environments);
+      return {
+        environmentId,
+        entry: {
+          target: {
+            _tag: "PrimaryConnectionTarget",
+            environmentId,
+            httpBaseUrl: world.state.primaryUrl,
+          },
+        },
+        connection: { phase: world.state.connected ? "connected" : "offline" },
+      };
+    },
     useEnvironments: () => ({
       environments: useSyncExternalStore(subscribe, () => world.state.environments),
     }),
@@ -108,15 +136,15 @@ vi.mock("../../studio/connectDevices", async () => {
   const logic = await import("../../studio/connectDevices.logic");
   const CODES: Record<string, string> = { K7QX2M: "request-a", P4RT9W: "request-b" };
   const snapshot = (environmentId: string): ConnectDevicesSnapshot => ({
-    machine: environmentId === "env-m4" ? "m4" : "m5",
+    machine: environmentId === "env-oak" ? "Oak" : "Elm",
     health: "ok",
     devices: [],
-    pending: [...(environmentId === "env-m4" ? world.state.pending : world.state.otherPending)],
+    pending: [...(environmentId === "env-oak" ? world.state.pending : world.state.otherPending)],
     needsReview: false,
-    notices: [],
+    notices: world.state.notices.map((message) => ({ id: message, message, at: first.askedAt })),
     canApprove: world.state.canApprove,
     canRepair: true,
-    ...(environmentId === "env-m4" && world.state.machineLater !== undefined
+    ...(environmentId === "env-oak" && world.state.machineLater !== undefined
       ? { later: [...world.state.machineLater] }
       : {}),
   });
@@ -129,7 +157,9 @@ vi.mock("../../studio/connectDevices", async () => {
         return snapshot(environmentId);
       },
       approve: async (environmentId: string, code: string) => {
-        const list = environmentId === "env-m4" ? "pending" : "otherPending";
+        world.state.writes.push(environmentId);
+        await world.state.approving;
+        const list = environmentId === "env-oak" ? "pending" : "otherPending";
         const id = CODES[code.replace(/[\s-]/g, "").toUpperCase()];
         const match = world.state[list].find((request) => request.id === id);
         if (match === undefined) return { status: "not-found" };
@@ -248,10 +278,17 @@ beforeEach(() => {
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   world.state.target = "here";
   world.state.owner = true;
+  world.state.primaryUrl = "http://127.0.0.1:4100/";
+  world.state.managed = true;
+  world.state.connected = true;
+  world.state.approving = null;
+  world.state.writes = [];
+  world.state.notices = [];
+  world.state.observed = [];
   world.state.canApprove = true;
   world.state.pending = [];
   world.state.otherPending = [];
-  world.state.primary = "env-m4";
+  world.state.primary = "env-oak";
   world.state.failing = null;
   world.state.held = null;
   world.state.log = [];
@@ -348,22 +385,22 @@ describe("a new device opens the pop-up for itself, not for the ones put off", (
   });
 
   it("never opens on one machine from the last machine's list", async () => {
-    // m5 has A waiting, put off with Later.
+    // Elm has A waiting, put off with Later.
     world.state.otherPending = [first];
-    world.state.primary = "env-m5";
+    world.state.primary = "env-elm";
     await mount(() => <DeviceApprovalPromptHost />);
     await press("Later");
     expect(prompt()).toBeNull();
-    // On m4 another device waits, and its pop-up opens.
+    // On Oak another device waits, and its pop-up opens.
     world.state.pending = [second];
     await act(async () => {
-      world.setPrimary("env-m4");
+      world.setPrimary("env-oak");
       await settle();
     });
     expect(rows()).toEqual(["request-b"]);
-    // Back on m5 nothing new asked: A stays put off.
+    // Back on Elm nothing new asked: A stays put off.
     await act(async () => {
-      world.setPrimary("env-m5");
+      world.setPrimary("env-elm");
       await settle();
     });
     await machineChanged();
@@ -380,7 +417,7 @@ describe("the waiting card reads this device's ID once a machine waits (1406)", 
     world.state.key = { thumbprint: "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs" };
     await act(async () => {
       world.setEnvironments([
-        { environmentId: "env-m4", label: "m4", connection: { deviceApprovalCode: "K7QX2M" } },
+        { environmentId: "env-oak", label: "Oak", connection: { deviceApprovalCode: "K7QX2M" } },
       ]);
       await settle();
     });
@@ -404,16 +441,16 @@ describe("a machine's device list and error stay with that machine (1406)", () =
   it("shows neither the last machine's list nor its error while the next one loads", async () => {
     let release = () => {};
     await mount(() => <ListState />);
-    expect(state()).toBe("m4 / no error");
-    world.state.failing = "env-m4";
+    expect(state()).toBe("Oak / no error");
+    world.state.failing = "env-oak";
     await machineChanged();
-    expect(state()).toBe("m4 / env-m4 is offline");
+    expect(state()).toBe("Oak / env-oak is offline");
     world.state.held = {
-      environmentId: "env-m5",
+      environmentId: "env-elm",
       release: new Promise<void>((resolve) => (release = resolve)),
     };
     await act(async () => {
-      world.setPrimary("env-m5");
+      world.setPrimary("env-elm");
       await settle();
     });
     expect(state()).toBe("loading / no error");
@@ -421,7 +458,7 @@ describe("a machine's device list and error stay with that machine (1406)", () =
       release();
       await settle();
     });
-    expect(state()).toBe("m5 / no error");
+    expect(state()).toBe("Elm / no error");
   });
 });
 
@@ -433,10 +470,10 @@ describe("Later kept by the machine (1447)", () => {
     world.state.pending = [first];
     await mount(() => <DeviceApprovalPromptHost />);
     expect(prompt()!.querySelector("[data-device-approval-count]")!.textContent).toBe(
-      "Deny turns it away for a day. Later hides this request for m4 across devices.",
+      "Deny turns it away for a day. Later hides this request for Oak across devices.",
     );
     await press("Later");
-    expect(world.state.log).toEqual(["later env-m4 request-a"]);
+    expect(world.state.log).toEqual(["later env-oak request-a"]);
     expect(prompt()).toBeNull();
     // Another window of the same machine: nothing in its own storage.
     await unmount();
@@ -509,33 +546,46 @@ describe("Later kept by the machine (1447)", () => {
   });
 });
 
-describe("a device waiting on another machine this window is allowed on (1517 AC-03)", () => {
-  it("opens that machine's pop-up here, names it, and lets the code be typed from here", async () => {
+describe("remote approval requires deliberate navigation", () => {
+  it("only the named Settings form can submit a remote code, even when this app wins the election", async () => {
     world.state.environments = [
-      { environmentId: "env-m5", label: "m5", connection: { phase: "connected" } },
+      { environmentId: "env-elm", label: "Oak", connection: { phase: "connected" } },
     ];
-    // Only the requested machine may consume its pending request.
     world.state.otherPending = [first];
     world.state.pending = [second];
-    await mount(() => <DeviceApprovalNoticesHost />);
-    expect(prompt()!.textContent).toContain("A new device wants to use m5");
-    expect(rows()).toEqual(["request-a"]);
-    await type("P4R-T9W");
-    await press("Allow");
+    await mount(() => (
+      <>
+        <DeviceApprovalNoticesHost />
+        <RemoteWaitingDevices />
+      </>
+    ));
+    expect(prompt()).toBeNull();
+    const form = document.querySelector<HTMLFormElement>("[data-device-code-form]")!;
+    expect(form.textContent).toContain("code for Elm");
+    const submit = async (code: string) => {
+      const box = form.querySelector("input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, code);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => form.requestSubmit());
+    };
+    await submit("P4R-T9W");
     expect(world.state.log).toEqual([]);
-    expect(prompt()?.textContent).toContain("asked for m5");
-    await type("K7Q-X2M");
-    await press("Allow");
+    expect(form.textContent).toContain("asked for Elm");
+    await submit("K7Q-X2M");
+    expect(world.state.writes).toEqual(["env-elm", "env-elm"]);
     expect(world.state.log).toEqual(["approve request-a"]);
     expect(world.state.pending).toEqual([second]);
     expect(world.state.otherPending).toEqual([]);
+    expect(document.querySelector("[data-device-code-form]")).toBeNull();
   });
 
   it("stays away from a machine this window waits on itself", async () => {
     world.state.environments = [
       {
-        environmentId: "env-m5",
-        label: "m5",
+        environmentId: "env-elm",
+        label: "Elm",
         connection: { phase: "connected", deviceApprovalCode: "H8L2QF" },
       },
     ];
@@ -548,24 +598,29 @@ describe("a device waiting on another machine this window is allowed on (1517 AC
 describe("one active approval surface", () => {
   const remote = () => {
     world.state.environments = [
-      { environmentId: "env-m5", label: "m5", connection: { phase: "connected" } },
+      { environmentId: "env-elm", label: "Elm", connection: { phase: "connected" } },
     ];
     world.state.otherPending = [first];
   };
 
-  it("only interrupts on the selected allowed window, and drops a failed list", async () => {
+  it("keeps remote requests quiet across every election but announces completed approvals once", async () => {
     remote();
-    world.state.target = "elsewhere";
+    world.state.notices = ["Test approval completed"];
     await mount(() => <DeviceApprovalNoticesHost />);
-    expect(prompt()).toBeNull();
-    for (const target of [null, "unknown"]) {
+    for (const target of ["here", "elsewhere", null, "unknown"]) {
       world.state.target = target;
       await machineChanged();
       expect(prompt()).toBeNull();
     }
-    world.state.target = "here";
+    expect(world.state.observed).toEqual(["Test approval completed"]);
+    expect(world.state.log).toEqual([]);
+  });
+
+  it("keeps the local owner independent of the thread election, permission loss and failed reads", async () => {
+    world.state.pending = [first];
+    world.state.target = "elsewhere";
     world.state.owner = false;
-    await machineChanged();
+    await mount(() => <DeviceApprovalPromptHost />);
     expect(prompt()).toBeNull();
     world.state.owner = true;
     world.state.canApprove = false;
@@ -573,26 +628,36 @@ describe("one active approval surface", () => {
     expect(prompt()).toBeNull();
     world.state.canApprove = true;
     await machineChanged();
-    expect(prompt()?.textContent).toContain("code for m5");
-    world.state.failing = "env-m5";
+    expect(rows()).toEqual([first.id]);
+    world.state.failing = "env-oak";
     await machineChanged();
     expect(prompt()).toBeNull();
     expect(world.state.log).toEqual([]);
   });
 
-  it("respects Later recorded by the remote host on the next read", async () => {
-    world.state.primary = "env-m5";
-    world.state.environments = [
-      { environmentId: "env-m4", label: "m4", connection: { phase: "connected" } },
-    ];
+  it("rejects a remote primary, an unmanaged tunnel and a different local backend", async () => {
     world.state.pending = [first];
-    world.state.machineLater = [];
-    await mount(() => <DeviceApprovalNoticesHost />);
-    expect(rows()).toEqual([first.id]);
-    world.state.machineLater = [first.device!];
-    await machineChanged();
+    world.state.primaryUrl = "https://other.invalid/";
+    await mount(() => <DeviceApprovalPromptHost />);
     expect(prompt()).toBeNull();
-    expect(world.state.log).toEqual([]);
+    const redraw = async () => act(async () => world.setEnvironments([]));
+    world.state.primaryUrl = "http://127.0.0.1:4200/";
+    await redraw();
+    expect(prompt()).toBeNull();
+    world.state.primaryUrl = "http://127.0.0.1:4100/";
+    world.state.managed = false;
+    await redraw();
+    expect(prompt()).toBeNull();
+    world.state.managed = true;
+    await redraw();
+    expect(rows()).toEqual([first.id]);
+    world.state.connected = false;
+    await redraw();
+    expect(prompt()).toBeNull();
+    world.state.machineLater = [first.device!];
+    world.state.connected = true;
+    await redraw();
+    expect(prompt()).toBeNull();
   });
 
   it("keeps remote requests discoverable in Settings without an interrupt", async () => {
@@ -606,7 +671,7 @@ describe("one active approval surface", () => {
     ));
     expect(prompt()).toBeNull();
     expect(document.querySelector("[data-connect-devices-waiting]")?.textContent).toContain(
-      "code for m5",
+      "code for Elm",
     );
     world.state.canApprove = false;
     await machineChanged();
@@ -625,16 +690,17 @@ describe("one active approval surface", () => {
       </>
     ));
     expect(rows()).toEqual([first.id]);
-    expect(prompt()?.textContent).toContain("code for m4");
+    expect(prompt()?.textContent).toContain("code for Oak");
     await press("Later");
-    expect(world.state.log).toEqual(["later env-m4 request-a"]);
+    expect(world.state.log).toEqual(["later env-oak request-a"]);
     await machineChanged();
     expect(prompt()).toBeNull();
     expect(world.state.otherPending).toEqual([first]);
   });
 
-  it("keeps the active host and dialog when two lists change together", async () => {
+  it("keeps the local draft on a remote list or election change, resets on local replacement", async () => {
     remote();
+    world.state.pending = [first];
     await mount(() => (
       <>
         <DeviceApprovalPromptHost />
@@ -642,13 +708,60 @@ describe("one active approval surface", () => {
       </>
     ));
     const active = prompt();
-    expect(active?.textContent).toContain("code for m5");
-    world.state.pending = [first];
+    expect(active?.textContent).toContain("code for Oak");
+    await type("ABC");
+    world.state.target = "elsewhere";
     world.state.otherPending = [first, second];
     await machineChanged();
     expect(prompt() === active).toBe(true);
+    expect(rows()).toEqual([first.id]);
+    expect(prompt()?.querySelector("input")?.value).toBe("ABC");
+    world.state.pending = [first, second];
+    await machineChanged();
     expect(rows()).toEqual([first.id, second.id]);
-    expect(prompt()?.textContent).toContain("code for m5");
+    expect(prompt()?.querySelector("input")?.value).toBe("");
+  });
+
+  it("keeps a pending answer visible through Later and Escape and refreshes sibling Settings on retry", async () => {
+    world.state.pending = [first];
+    world.state.machineLater = [];
+    let release!: () => void;
+    world.state.approving = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    function SettingsProbe() {
+      const { snapshot } = useConnectDevices(usePrimaryEnvironmentId(), true);
+      return <output data-sibling="">{snapshot?.pending.length}</output>;
+    }
+    await mount(() => (
+      <>
+        <DeviceApprovalPromptHost />
+        <SettingsProbe />
+      </>
+    ));
+    await type("P4RT9W");
+    const allow = button("Allow");
+    await act(async () => {
+      allow.click();
+      allow.click();
+      button("Later").click();
+    });
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(world.state.writes).toEqual(["env-oak"]);
+    expect(world.state.log).toEqual([]);
+    expect(button("Later").disabled).toBe(true);
+    expect(prompt()?.querySelector('[data-slot="dialog-close"]')).toBeNull();
+    await act(async () => release());
+    expect(prompt()?.textContent).toContain("asked for Oak");
+    expect(button("Later").disabled).toBe(false);
+    expect(document.querySelector("[data-sibling]")?.textContent).toBe("1");
+    await type("K7QX2M");
+    await press("Allow");
+    expect(world.state.log).toEqual(["approve request-a"]);
+    expect(prompt()).toBeNull();
+    expect(document.querySelector("[data-sibling]")?.textContent).toBe("0");
   });
 
   it("excludes expired requests and clears input on replacement or loss of focus", async () => {
