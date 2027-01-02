@@ -637,9 +637,11 @@ describe("one active approval surface", () => {
 
   it("rejects a remote primary, an unmanaged tunnel and a different local backend", async () => {
     world.state.pending = [first];
+    world.state.notices = ["Approval completed on the browser primary"];
     world.state.primaryUrl = "https://other.invalid/";
     await mount(() => <DeviceApprovalPromptHost />);
     expect(prompt()).toBeNull();
+    expect(world.state.observed).toEqual(["Approval completed on the browser primary"]);
     const redraw = async () => act(async () => world.setEnvironments([]));
     world.state.primaryUrl = "http://127.0.0.1:4200/";
     await redraw();

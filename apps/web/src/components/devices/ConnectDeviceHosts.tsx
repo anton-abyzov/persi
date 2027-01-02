@@ -308,7 +308,19 @@ export function DeviceApprovalPromptHost() {
   const primary = usePrimaryEnvironment({ providers: false });
   const environmentId = primary?.environmentId ?? null;
   const supported = useDeviceApprovalSupported(environmentId);
-  if (!supported || environmentId === null || !isLocalApprovalHost(primary)) return null;
+  if (
+    !supported ||
+    !primary ||
+    environmentId === null ||
+    primary.connection.phase !== "connected" ||
+    primary.connection.deviceApprovalCode !== undefined
+  )
+    return null;
+  // A browser can have a remote primary. It still needs to hear of completed
+  // approvals, and the remote host loop below excludes the primary.
+  if (!isLocalApprovalHost(primary)) {
+    return <RemoteApprovalNotices key={environmentId} environmentId={environmentId} />;
+  }
   return <DeviceApprovalPromptOn key={environmentId} environmentId={environmentId} />;
 }
 

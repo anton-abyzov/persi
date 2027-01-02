@@ -1,19 +1,16 @@
 import { isThisMachineTarget } from "../../connection/desktopLocal";
 import { readPrimaryEnvironmentTarget } from "../../environments/primary/target";
-import type { EnvironmentPresentation } from "../../state/environments";
+import type { EnvironmentFacts } from "../../state/environments";
 import { isNotificationOwner } from "../../threadNotifications";
 
 // A browser can open a remote server as its primary, even through a loopback
 // tunnel. Only the desktop shell can identify its own managed backend. The
 // host's election for thread alerts can name a completely different computer.
-export function isLocalApprovalHost(primary: EnvironmentPresentation | null) {
+export function isLocalApprovalHost(primary: EnvironmentFacts) {
   if (
-    !primary ||
     primary.entry.target._tag !== "PrimaryConnectionTarget" ||
     primary.entry.target.environmentId !== primary.environmentId ||
-    !isThisMachineTarget(primary.entry) ||
-    primary.connection.phase !== "connected" ||
-    primary.connection.deviceApprovalCode !== undefined
+    !isThisMachineTarget(primary.entry)
   )
     return false;
   try {
