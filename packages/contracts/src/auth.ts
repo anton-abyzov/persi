@@ -576,6 +576,8 @@ export const AuthCreateMcpClientTokenInput = Schema.Struct({
   ttlSeconds: Schema.optionalKey(
     PositiveInt.check(Schema.isLessThanOrEqualTo(AUTH_MCP_CLIENT_TOKEN_MAX_TTL_SECONDS)),
   ),
+  /** Optional RFC 7638 SHA-256 JWK thumbprint to bind the token to a DPoP proof key. */
+  proofKeyThumbprint: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AuthCreateMcpClientTokenInput = typeof AuthCreateMcpClientTokenInput.Type;
 
@@ -583,7 +585,7 @@ export type AuthCreateMcpClientTokenInput = typeof AuthCreateMcpClientTokenInput
 export const AuthMcpClientTokenResult = Schema.Struct({
   sessionId: AuthSessionId,
   token: TrimmedNonEmptyString,
-  tokenType: Schema.Literal("Bearer"),
+  tokenType: Schema.Literals(["Bearer", "DPoP"]),
   label: TrimmedNonEmptyString,
   access: AuthMcpClientAccess,
   expiresAt: Schema.DateTimeUtc,

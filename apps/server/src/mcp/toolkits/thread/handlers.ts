@@ -249,6 +249,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       // machine's shell (1687 AC-05); the scheduler also refuses it at fire time.
       yield* refuseNarrowProjectRoutineCheck(task.projectId, task.check != null);
       const context = yield* readCaller();
+      if (
+        context.scope.thread === undefined &&
+        context.scope.client !== undefined &&
+        task.check != null
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Outside MCP clients cannot run a routine that executes a shell check.",
+        });
+      }
       const work = yield* refuseGrantRoutineChange(context, task.projectId);
       // Under a grant, only a routine that grant made: the owner's routines here stay the owner's.
       yield* refuseOthersRoutine(scheduler.readGrant, work, task, "run");

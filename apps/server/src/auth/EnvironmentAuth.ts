@@ -1909,6 +1909,11 @@ export const make = Effect.gen(function* () {
           // internet-facing Connect address it must be proof-bound.
           if (session.principal?.kind === "coordinator" && arrivedOverConnect(request))
             return refuse("This machine's grant works only over Tailscale here.");
+          // Unbound MCP bearers above `auto` cannot cross public Connect without DPoP proof-of-possession.
+          if (arrivedOverConnect(request) && isMcpClientAccessAboveAuto(mcpClientAccessOf(session)))
+            return refuse(
+              "A full-access MCP token over Persi Connect must be key-bound (DPoP). Reissue it as auto or lower, or bind it to a DPoP key.",
+            );
           return Effect.succeed(session);
         }
         if (session.method !== "dpop-access-token" || !session.proofKeyThumbprint)
@@ -1944,9 +1949,7 @@ export const make = Effect.gen(function* () {
             sessionId: session.sessionId,
             ...principalApproval(session),
             label: session.client.label ?? "MCP client",
-            access: session.scopes.includes(AuthOrchestrationOperateScope)
-              ? (session.runtimeModeCeiling ?? "approval-required")
-              : "read-only",
+            access: mcpClientAccessOf(session),
             ...(deviceKey === undefined ? {} : { deviceKey }),
             device: mcpClientDeviceOf(session),
             ...(session.expiresAt && { credentialExpiresAt: session.expiresAt.epochMilliseconds }),
@@ -2131,6 +2134,20 @@ export const make = Effect.gen(function* () {
 });
 
 const MCP_CLIENT_TOKEN_MAX_LABEL_LENGTH = 100;
+const DPOP_JWK_THUMBPRINT_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+/** Effective access level of a verified MCP client session. */
+export const mcpClientAccessOf = (session: {
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly runtimeModeCeiling?: RuntimeMode;
+}): AuthMcpClientAccess =>
+  session.scopes.includes(AuthOrchestrationOperateScope)
+    ? (session.runtimeModeCeiling ?? "approval-required")
+    : "read-only";
+
+/** Whether an MCP client access ceiling exceeds `auto` and requires DPoP over Connect. */
+export const isMcpClientAccessAboveAuto = (access: AuthMcpClientAccess): boolean =>
+  access === "full-access";
 
 /** A static MCP client token request this server refuses, with why. */
 export class StaticMcpTokenInputError extends Schema.TaggedError<StaticMcpTokenInputError>()(
@@ -2148,9 +2165,9 @@ export class StaticMcpTokenInputError extends Schema.TaggedError<StaticMcpTokenI
  * `Authorization: Bearer` header (Grok's remote MCP, the OpenAI Responses
  * `mcp` tool, n8n, a bot). It carries its own device principal, so work
  * grants bind it like any signed-in agent, and it is listed and revoked with
- * the other MCP clients. Never key-bound, and not a machine's grant, so it is
- * accepted over Persi within its access ceiling. The token is
- * returned once and never logged.
+ * the other MCP clients. Over Persi Connect, access above `auto` requires
+ * DPoP proof-of-possession (`proofKeyThumbprint`). The token is returned once
+ * and never logged.
  */
 export const mintStaticMcpClientToken = Effect.fn("EnvironmentAuth.mintStaticMcpClientToken")(
   function* (
@@ -2159,6 +2176,8 @@ export const mintStaticMcpClientToken = Effect.fn("EnvironmentAuth.mintStaticMcp
       readonly label: string;
       readonly access: AuthMcpClientAccess;
       readonly ttl?: Duration.Duration | undefined;
+      /** Optional RFC 7638 SHA-256 JWK thumbprint binding the token to a DPoP key. */
+      readonly proofKeyThumbprint?: string | undefined;
       /** The approved device asking: the token stays gated by that device. */
       readonly deviceKey?: string | undefined;
       /** The asking request's `RequestRevocationEpoch`: a revoke-all since refuses the token. */
@@ -2188,11 +2207,21 @@ export const mintStaticMcpClientToken = Effect.fn("EnvironmentAuth.mintStaticMcp
         reason: "The TTL must be between 1 minute and 90 days.",
       });
     }
+    const proofKeyThumbprint = input.proofKeyThumbprint?.trim();
+    if (
+      proofKeyThumbprint !== undefined &&
+      !DPOP_JWK_THUMBPRINT_PATTERN.test(proofKeyThumbprint)
+    ) {
+      return yield* new StaticMcpTokenInputError({
+        reason: "The proofKeyThumbprint must be a valid 43-character base64url SHA-256 JWK thumbprint.",
+      });
+    }
     const issued = yield* environmentAuth.issueMcpClientSession({
       label,
       access: input.access,
       client: { label, deviceType: "bot" },
       ttl,
+      ...(proofKeyThumbprint === undefined ? {} : { proofKeyThumbprint }),
       ...(input.deviceKey === undefined ? {} : { deviceKey: input.deviceKey }),
       ...(input.revocationEpoch === undefined ? {} : { revocationEpoch: input.revocationEpoch }),
     });
@@ -2200,11 +2229,12 @@ export const mintStaticMcpClientToken = Effect.fn("EnvironmentAuth.mintStaticMcp
       sessionId: issued.sessionId,
       client: label,
       access: input.access,
+      tokenType: issued.tokenType,
     });
     return {
       sessionId: issued.sessionId,
       token: issued.token,
-      tokenType: "Bearer" as const,
+      tokenType: issued.tokenType,
       label,
       access: input.access,
       expiresAt: DateTime.toUtc(issued.expiresAt),

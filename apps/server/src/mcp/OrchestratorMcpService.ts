@@ -451,6 +451,7 @@ function failure(code: OrchestratorMcpFailure["code"], message: string): Orchest
  * set one.
  */
 function assertCheckAllowed(
+  scope: McpInvocationScope,
   check: unknown,
   modes: ReadonlyArray<{
     readonly runtimeMode: RuntimeMode;
@@ -458,6 +459,14 @@ function assertCheckAllowed(
   }>,
 ): Effect.Effect<void, OrchestratorMcpFailure> {
   if (check === undefined || check === null) return Effect.void;
+  if (scope.thread === undefined && scope.client !== undefined) {
+    return Effect.fail(
+      failure(
+        "capability_denied",
+        "Outside MCP clients cannot configure a routine's shell check.",
+      ),
+    );
+  }
   return checkAllowedFor(modes)
     ? Effect.void
     : Effect.fail(
@@ -3421,7 +3430,7 @@ const make = Effect.gen(function* () {
         const work = yield* refuseGrantRoutines(scope, parent, projectId);
         yield* assertLiveCallerForOtherProject(scope, parent, projectId);
         const project = yield* requireProject(projectId);
-        yield* assertCheckAllowed(input.check, [limits]);
+        yield* assertCheckAllowed(scope, input.check, [limits]);
         // Binding means "wake this thread", which only a worker in that project
         // has. Every other routine, and every routine a coordinator makes,
         // starts a thread of its own on its first run: the coordinator never
@@ -3590,7 +3599,19 @@ const make = Effect.gen(function* () {
         const work = yield* refuseGrantRoutines(scope, parent, existing.projectId);
         yield* refuseOthersRoutine(work, existing);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
-        yield* assertCheckAllowed(input.check, [limits, existing]);
+        yield* assertCheckAllowed(scope, input.check, [limits, existing]);
+        if (
+          scope.thread === undefined &&
+          scope.client !== undefined &&
+          existing.check != null &&
+          input.check !== null &&
+          (input.schedule !== undefined || input.enabled === true)
+        ) {
+          return yield* failure(
+            "capability_denied",
+            "Outside MCP clients cannot schedule or enable a routine with a shell check.",
+          );
+        }
         if (input.prompt !== undefined && holdsPromptPreview(input.prompt, existing.prompt))
           return yield* failure(
             "invalid_request",

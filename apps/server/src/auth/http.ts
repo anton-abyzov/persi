@@ -825,6 +825,9 @@ export const layer = HttpApiBuilder.group(
               access: args.payload.access,
               deviceKey: session.deviceKey,
               revocationEpoch: yield* RequestRevocationEpoch,
+              ...(args.payload.proofKeyThumbprint
+                ? { proofKeyThumbprint: args.payload.proofKeyThumbprint }
+                : {}),
               ...(args.payload.ttlSeconds
                 ? { ttl: Duration.seconds(args.payload.ttlSeconds) }
                 : {}),
