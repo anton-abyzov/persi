@@ -1140,8 +1140,20 @@ describe("fullAccessAskRefusal", () => {
         "Should I delete these folders? One holds a duplicate file set, the other is the source footage.",
         [{ label: "Yes" }, { label: "No" }],
       ],
+      [
+        "Delete the files? One is a duplicate file, the rest are not backed up",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      [
+        "Delete these 40 recordings? 12 have a verified backup.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+      ["Switch to your Chrome window so I can pair?", [{ label: "Yes" }, { label: "No" }]],
     ] as const) {
       expect(ask(q, [...opts]), `expected card kept for: ${q}`).toBeNull();
     }
+    expect(
+      ask("Ready to merge PR #2283 (CI green)?", [{ label: "Yes" }, { label: "No" }])?.category,
+    ).toBe("process_step_approval");
   });
 });

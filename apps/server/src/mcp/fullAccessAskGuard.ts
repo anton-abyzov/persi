@@ -34,7 +34,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   // Credentials, sign-ins, passwords, key rotation, lock screen, pairing, and protected OS prompts.
   /\b(?:password|passcode|passkey|2fa|two-factor|otp|touch id|face id|lock screen|keychain|password manager|1password|bitwarden|lastpass|dashlane|captcha|robot check|human verification|sign[- ]?in|log[- ]?in|oauth|api key|credentials?|secrets?|access token|refresh token|auth token|sso|jwt|rbac|session cookies?)\b/i,
   /\b(?:rotat(?:e|es|ing|ed)|revok(?:e|es|ing|ed)|regenerat(?:e|es|ing|ed)|invalidat(?:e|es|ing|ed)|replac(?:e|es|ing|ed))\b[^.!?\n]{0,40}\b(?:keys?|secrets?|tokens?|credentials?|certs?|certificates?|passwords?)\b|\b(?:customer|signing|encryption|decryption|master|private|ssh|gpg|tls|ssl|webhook|service)\s+keys?\b/i,
-  /\b(?:pair(?:ing)?\s+(?:a\s+|the\s+|this\s+|your\s+|my\s+|new\s+|diagnostic\s+|chrome\s+|browser\s+|device\s+)?(?:device|machine|browser|chrome|phone|extension|session|profile|mac|iphone)|(?:device|chrome|browser|diagnostic)\s+pairing|(?:chrome|browser|device|machine|phone|window|tab|session|profile|extension|mac|iphone)\b[^.!?\n]{0,40}\b(?:for\s+pairing|to\s+pair)|(?:for\s+pairing|to\s+pair)\b[^.!?\n]{0,40}\b(?:chrome|browser|device|machine|phone|window|tab|session|profile|extension|mac|iphone)|temporary\s+session|new\s+(?:browser|chrome|temporary)\s+session)\b/i,
+  /\b(?:pair(?:ing)?\s+(?:a\s+|the\s+|this\s+|your\s+|my\s+|new\s+|diagnostic\s+|chrome\s+|browser\s+|device\s+)?(?:device|machine|browser|chrome|phone|extension|session|profile|mac|iphone)|(?:device|chrome|browser|diagnostic)\s+pairing|(?:chrome|browser|device|machine|phone|window|tab|session|profile|extension|mac|iphone)\b[^.!?\n]{0,40}\bpair(?!\s+of\b)(?:ing)?\b|\bpair(?!\s+of\b)(?:ing)?\b[^.!?\n]{0,40}\b(?:chrome|browser|device|machine|phone|window|tab|session|profile|extension|mac|iphone)|temporary\s+session|new\s+(?:browser|chrome|temporary)\s+session)\b/i,
   /\b(?:unlock(?:ing)?\s+(?:the\s+)?(?:mac|screen|machine|device|keychain)|auth(?:entication|orization)?\s+(?:changes?|flows?|providers?|migrations?|configs?|polic(?:y|ies)|middleware|layers?|guards?|handlers?|logic|systems?|modules?|checks?|prs?|pull requests?)|(?:change|changes|changing|changed|modify|modifies|modifying|modified|update|updates|updating|updated|refactor|refactors|refactoring|refactored|rewrite|rewrites|rewriting|rewritten|touch|touches|touching|edit|edits|editing|alter|alters|altering|disable|disables|disabling|disabled|remove|removes|removing|removed|delete|deletes|deleting|deleted|drop|drops|dropping|dropped|bypass|bypasses|bypassing|bypassed|replace|replaces|replacing|replaced|strip|strips|stripping|stripped|weaken|weakens|weakening|weakened|relax|relaxes|relaxing|relaxed|turn(?:s|ing|ed)?\s+off|add|adds|adding|added|switch|switches|switching|switched|migrate|migrates|migrating|migrated)\b[^.!?\n]{0,35}\b(?:auth|authentication|authorization))\b/i,
   /\b(?:system settings|system preferences|tcc|privacy (?:&|and) security|privacy consent|full disk access|screen recording|accessibility permission|macos permission|native permission|os permission)\b/i,
   // New spend, billing, and payment flows (USD and non-USD).
@@ -121,7 +121,8 @@ const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
       "(?:into|to)\\s+(?!(?:prod(?:uction)?|staging|live|customers?|users?|clients?|upstream|external|public)\\b)[a-z0-9_./-]+|",
       "(?:once|after|when)\\s+(?:(?:all|the|every)\\s+)?(?:required\\s+)?(?:ci|checks?|tests?|build|reviews?|re-?reviews?|it)\\s+",
       "(?:(?:is|are|have|has)\\s+)?(?:passes?|passed|passing|green|clean|ready|approved|completes?|completed|finishes?|finished)|",
-      "to\\s+release\\s+the\\s+fix|via\\s+squash|using\\s+squash|with\\s+squash)){0,2}(?=\\s*(?:$|[?!.,;]))|",
+      "to\\s+release\\s+the\\s+fix|via\\s+squash|using\\s+squash|with\\s+squash)){0,2}",
+      "(?:\\s*\\((?:all\\s+)?(?:ci|checks?|tests?|build|lint|reviews?)\\s+(?:(?:is|are)\\s+)?(?:green|passing|passed|clean|ready|approved)\\))?(?=\\s*(?:$|[?!.,;]))|",
       "ship\\b[^.!?\\n]{0,40}\\b(?:(?:pr|pull request)(?:\\s*#?\\d+)?|",
       "(?:this|the)\\s+(?:(?:[a-z0-9_-]+\\s+){0,3}(?:(?:pr|pull request)(?:\\s*#?\\d+)?|branch|commit|fix)|change))",
       "(?:\\s+now)?(?=\\s*(?:$|[?!.,;])))",
@@ -192,8 +193,50 @@ const NEGATIVE_OR_DEFER_OPTION_LABEL =
 const DELETE_VERB = /\b(?:delete|remove|clean ?up|prune|purge)\b/i;
 const VERIFIED_DUPLICATE =
   /\b(?:matching checksum|same checksum|verified (?:backup|copy)|second copy|duplicate (?:files?|backups?|copies)|already backed up|identical copy)\b/i;
-const UNVERIFIED_DUPLICATE =
-  /\b(?:not\s+(?:yet\s+)?verified|haven't\s+(?:yet\s+)?verified|have\s+not\s+(?:yet\s+)?verified|unverified|haven't\s+checked\s+(?:the\s+)?checksum|have\s+not\s+checked\s+(?:the\s+)?checksum|not\s+sure\s+if\s+(?:they(?:'re|\s+are)|it(?:'s|\s+is))\s+(?:identical|backed\s+up|duplicate))\b/i;
+const UNVERIFIED_DUPLICATE = new RegExp(
+  [
+    "\\b(?:not\\s+(?:yet\\s+)?(?:verified|backed\\s+up)|",
+    "(?:aren't|are\\s+not|isn't|is\\s+not)\\s+(?:yet\\s+)?(?:verified|backed\\s+up)|",
+    "(?:without|no)\\s+(?:a\\s+|any\\s+)?(?:verified\\s+)?backups?|",
+    "haven't\\s+(?:yet\\s+)?verified|have\\s+not\\s+(?:yet\\s+)?verified|unverified|",
+    "haven't\\s+checked\\s+(?:the\\s+)?checksum|have\\s+not\\s+checked\\s+(?:the\\s+)?checksum|",
+    "not\\s+sure\\s+if\\s+(?:they(?:'re|\\s+are)|it(?:'s|\\s+is))\\s+(?:identical|backed\\s+up|duplicate)|",
+    "(?:only\\s+(?:some|a\\s+few|part|one|\\d+)|(?:one|some|part|half|several)\\s+(?:of\\s+(?:them|the\\s+[a-z0-9_-]+)\\s+)?(?:is|are|has|have))",
+    "[^.!?\\n]{0,35}\\b(?:duplicate|backed\\s+up|verified\\s+(?:backup|copy)))\\b",
+  ].join(""),
+  "i",
+);
+
+function hasPartialDuplicateCoverage(text: string): boolean {
+  const deleteCountMatch =
+    /\b(?:delete|remove|clean ?up|prune|purge)\s+(?:(?:these|those|the|all)\s+)?(\d+)\b/i.exec(
+      text,
+    );
+  const verifiedCountMatch =
+    /\b(\d+)\s+(?:of\s+(?:them|the\s+\d+)\s+)?(?:have|has|are|is)\s+(?:a\s+)?(?:verified\s+(?:backup|copy)|backed\s+up|duplicates?)\b/i.exec(
+      text,
+    );
+  if (deleteCountMatch?.[1] && verifiedCountMatch?.[1]) {
+    const total = Number(deleteCountMatch[1]);
+    const verified = Number(verifiedCountMatch[1]);
+    if (Number.isFinite(total) && Number.isFinite(verified) && verified < total) {
+      return true;
+    }
+  }
+  const deletesPlural =
+    /\b(?:delete|remove|clean ?up|prune|purge)\s+(?:(?:these|those|the|all)\s+)?(?:\d+\s+)?(?:files|folders|directories|recordings|videos|photos|backups|copies|items|them)\b/i.test(
+      text,
+    );
+  if (
+    deletesPlural &&
+    /\b(?:one|a\s+few|some|half|several)\s+(?:is|are|holds?|contains?|has|have)\s+(?:a\s+)?(?:duplicate|verified\s+(?:backup|copy))\b/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
 
 const DELETES_BOTH_OR_ORIGINAL =
   /\b(?:(?:delete|remove|clean ?up|prune|purge)\b[^.!?\n]{0,60}\b(?:both\s+copies|all\s+copies|and\s+(?:the\s+)?original(?:s|\s+\w+))|(?:the\s+)?other\s+(?:is|holds?|contains?)\s+(?:the\s+)?(?:source|original|master|raw|primary)|source\s+(?:footage|recordings?|files?|videos?|photos?|backups?|originals?))\b/i;
@@ -579,7 +622,8 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
     DELETE_VERB.test(questionOnly) &&
     VERIFIED_DUPLICATE.test(combinedQuestionText) &&
     !UNVERIFIED_DUPLICATE.test(combinedQuestionText) &&
-    !DELETES_BOTH_OR_ORIGINAL.test(combinedQuestionText)
+    !DELETES_BOTH_OR_ORIGINAL.test(combinedQuestionText) &&
+    !hasPartialDuplicateCoverage(combinedQuestionText)
   ) {
     return refusalMessage(
       "verified_duplicate_cleanup",

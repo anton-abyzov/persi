@@ -1418,5 +1418,82 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
     expect(
       stripPublicationHoldClauses("Implement increment 2143. Hold the merge.").hasPublicationHold,
     ).toBe(true);
+    expect(isStopOrPauseText("Достаточно")).toBe(true);
+    expect(isStopOrPauseText("Stay put")).toBe(true);
+    expect(
+      stripPublicationHoldClauses("Implement increment 2143. Don't push anything.")
+        .hasPublicationHold,
+    ).toBe(true);
+
+    // Agent-launched thread's initial brief enforces task scope, stops, and publication holds.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          {
+            id: MessageId.make("msg-1"),
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: ThreadId.make("thread:launcher"),
+            text: "Only do T-01 of increment 2143. Do not start T-02 and do not publish.",
+          },
+        ],
+        subagents: [],
+        increment: threeTaskIncrement(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done and verified. T-02 is still unfinished.",
+        defersToParent: false,
+      }),
+    ).toBeNull();
+
+    // Mid-run person takeover during an automatic continuation halts continuation.
+    for (const steer of [
+      "I'd rather finish this myself",
+      "Park this one",
+      "Hold your horses",
+      "Sit tight",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            {
+              id: "run-2",
+              ordinal: 2,
+              status: "completed",
+              userMessageId: "server:unfinished-continue:run-1",
+            },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement increment 2143.", {
+              createdAt: "2027-01-01T10:00:00.000Z",
+            }),
+            {
+              id: MessageId.make("server:unfinished-continue:run-1"),
+              createdBy: "user",
+              creationSource: "server",
+              createdAt: "2027-01-01T10:02:00.000Z",
+              text: "Continue.",
+            },
+            {
+              ...personMessage("msg-steer", steer, { createdAt: "2027-01-01T10:03:00.000Z" }),
+              runId: "run-2",
+            },
+          ],
+          subagents: [],
+          increment: threeTaskIncrement(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: "Understood. I committed the work so far.",
+          defersToParent: false,
+        }),
+        `expected mid-run steer during auto-continuation to stop: ${steer}`,
+      ).toBeNull();
+    }
   });
 });

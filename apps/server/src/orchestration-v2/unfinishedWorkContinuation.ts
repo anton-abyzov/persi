@@ -53,6 +53,7 @@ import {
   taskKeyForIncrementTaskId,
   type PublicationHoldAction,
   type UnfinishedWorkAdmission,
+  unfinishedWorkContinuationPrompt,
 } from "./unfinishedWorkStopPolicy.ts";
 
 /**
@@ -181,31 +182,70 @@ export function resetsUnfinishedWorkCap(
 }
 
 /**
+ * Identifies the thread's initial assignment message (first non-continuation
+ * run's user message, or earliest message) so stops, scope limits, and
+ * publication holds in an agent-launched thread's own brief apply without
+ * giving later sibling FYIs authority over the thread.
+ */
+function initialAssignmentMessageId(
+  runs: ReadonlyArray<Pick<UnfinishedWorkRunSlice, "ordinal" | "userMessageId">>,
+  messages: ReadonlyArray<MessageProvenanceSlice>,
+): string | undefined {
+  let earliestRun: Pick<UnfinishedWorkRunSlice, "ordinal" | "userMessageId"> | undefined;
+  for (const run of runs) {
+    if (isUnfinishedWorkContinuationMessageId(String(run.userMessageId))) continue;
+    if (earliestRun === undefined || run.ordinal < earliestRun.ordinal) {
+      earliestRun = run;
+    }
+  }
+  if (earliestRun !== undefined) {
+    return String(earliestRun.userMessageId);
+  }
+  const first = messages.find(
+    (msg) =>
+      msg.scheduledTaskId == null &&
+      msg.peerMessage == null &&
+      !isUnfinishedWorkContinuationMessageId(String(msg.id)),
+  );
+  return first ? String(first.id) : undefined;
+}
+
+/**
  * Messages with authority to stop or pause this thread: genuine person messages,
- * direct project-coordinator directives, and person messages forwarded under
- * `createdBy: "user"` via `studio_thread_send`.
+ * direct project-coordinator directives, person messages forwarded under
+ * `createdBy: "user"` via `studio_thread_send`, and the thread's own initial
+ * assignment brief (even when launched by a non-coordinator agent).
  */
 function isStopAuthorityMessage(
   message: MessageProvenanceSlice | undefined,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
+  initialAssignmentId?: string | undefined,
 ): boolean {
   if (resetsUnfinishedWorkCap(message, turnItems, coordinatorThreadId)) return true;
-  return (
-    message !== undefined &&
-    message.createdBy === "user" &&
-    message.scheduledTaskId == null &&
-    message.peerMessage == null &&
-    message.senderThreadId != null
-  );
+  if (
+    message === undefined ||
+    message.scheduledTaskId != null ||
+    message.peerMessage != null ||
+    isUnfinishedWorkContinuationMessageId(String(message.id))
+  ) {
+    return false;
+  }
+  if (message.createdBy === "user" && message.senderThreadId != null) {
+    return true;
+  }
+  return initialAssignmentId !== undefined && String(message.id) === initialAssignmentId;
 }
 
 export function isUserStopOrPauseRequest(
   message: MessageProvenanceSlice | undefined,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
+  initialAssignmentId?: string | undefined,
 ): boolean {
-  if (!isStopAuthorityMessage(message, turnItems, coordinatorThreadId)) return false;
+  if (!isStopAuthorityMessage(message, turnItems, coordinatorThreadId, initialAssignmentId)) {
+    return false;
+  }
   return isStopOrPauseText(message?.text ?? "");
 }
 
@@ -233,8 +273,11 @@ export function isReadOnlyOrReviewRequest(
   message: MessageProvenanceSlice | undefined,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
+  initialAssignmentId?: string | undefined,
 ): boolean {
-  if (!isStopAuthorityMessage(message, turnItems, coordinatorThreadId)) return false;
+  if (!isStopAuthorityMessage(message, turnItems, coordinatorThreadId, initialAssignmentId)) {
+    return false;
+  }
   return isReadOnlyOrReviewRequestText(message?.text ?? "");
 }
 
@@ -318,8 +361,9 @@ export function latestStopAuthorityMessage(
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
 ): MessageProvenanceSlice | undefined {
+  const initialId = initialAssignmentMessageId(runs, messages);
   return latestMatchingMessage(runs, messages, (message) =>
-    isStopAuthorityMessage(message, turnItems, coordinatorThreadId),
+    isStopAuthorityMessage(message, turnItems, coordinatorThreadId, initialId),
   );
 }
 
@@ -356,6 +400,7 @@ function orderedStopAuthorityMessages(
     runOrdinalById.set(String(run.id), run.ordinal);
     runOrdinalByUserMessageId.set(String(run.userMessageId), run.ordinal);
   }
+  const initialId = initialAssignmentMessageId(runs, messages);
   const seenIds = new Set<string>();
   const candidates: Array<{
     readonly message: MessageProvenanceSlice;
@@ -373,7 +418,7 @@ function orderedStopAuthorityMessages(
     const id = String(message.id);
     if (seenIds.has(id)) continue;
     seenIds.add(id);
-    if (!isStopAuthorityMessage(message, turnItems, coordinatorThreadId)) continue;
+    if (!isStopAuthorityMessage(message, turnItems, coordinatorThreadId, initialId)) continue;
     const ts = timestampMs(message.createdAt);
     const ordinal =
       message.runId != null
@@ -405,6 +450,7 @@ function resolveActiveStopOrScopeLimit(
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
   coordinatorThreadId?: string | null,
   incrementId?: string | undefined,
+  initialAssignmentId?: string | undefined,
 ): StopLimitResolution {
   interface ActiveStopState {
     readonly scopedTaskKeys: ReadonlySet<string>;
@@ -449,7 +495,7 @@ function resolveActiveStopOrScopeLimit(
   for (const message of orderedMessages) {
     const isPerson = isGenuinePersonMessage(message, turnItems);
     const text = normalizeApostrophes(message.text?.trim() ?? "");
-    if (isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId)) {
+    if (isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId, initialAssignmentId)) {
       const nextState: ActiveStopState = {
         scopedTaskKeys: extractScopedTaskKeys(text),
         readOnly: isReadOnlyLimitText(text),
@@ -615,6 +661,7 @@ export function hasActiveStopOrScopeLimit(
   coordinatorThreadId?: string | null,
   extraMessages?: ReadonlyArray<MessageProvenanceSlice | undefined>,
 ): boolean {
+  const initialId = initialAssignmentMessageId(runs, messages);
   const ordered = orderedStopAuthorityMessages(
     runs,
     messages,
@@ -622,7 +669,13 @@ export function hasActiveStopOrScopeLimit(
     coordinatorThreadId,
     extraMessages,
   );
-  return resolveActiveStopOrScopeLimit(ordered, turnItems, coordinatorThreadId).blocksAll;
+  return resolveActiveStopOrScopeLimit(
+    ordered,
+    turnItems,
+    coordinatorThreadId,
+    undefined,
+    initialId,
+  ).blocksAll;
 }
 
 function resolvePersonStopButtonState(
@@ -1117,7 +1170,11 @@ export function incrementRemainingTasksForContinuation(input: {
     .map((task) => ({ id: task.id, title: task.title, status: task.status }));
 }
 
-export { detectUnfinishedWorkAdmission, type UnfinishedWorkAdmission };
+export {
+  detectUnfinishedWorkAdmission,
+  type UnfinishedWorkAdmission,
+  unfinishedWorkContinuationPrompt,
+};
 
 function normalizeForRepeatCheck(text: string | null | undefined): string {
   return (text ?? "").replaceAll(/\s+/gu, " ").trim().toLowerCase();
@@ -1162,31 +1219,6 @@ export type UnfinishedWorkContinuationDecision =
       readonly prompt: string;
       readonly summary: string;
     };
-
-export function unfinishedWorkContinuationPrompt(input: {
-  readonly kind: "increment" | "admission";
-  readonly incrementId?: string | undefined;
-  readonly remainingTaskIds?: ReadonlyArray<string> | undefined;
-  readonly preservesPublicationHold: boolean;
-}): string {
-  const holdRule = input.preservesPublicationHold
-    ? " Keep any user-set restriction intact (for example, keep publication and external posting on hold) while finishing all unblocked production, editing, and verification work."
-    : "";
-  if (input.kind === "increment" && input.incrementId !== undefined) {
-    const listed = (input.remainingTaskIds ?? []).slice(0, 8).join(", ");
-    const taskPart = listed.length > 0 ? ` (${listed})` : "";
-    return (
-      `Increment ${input.incrementId} still has unfinished tasks${taskPart} and this thread is unblocked. ` +
-      `Continue executing the remaining assigned work now instead of stopping early.${holdRule} ` +
-      `Stop only when the assigned work is finished and verified, or when a genuine user-only decision or blocker requires stopping (report it under **Blockers:** or ask_user).`
-    );
-  }
-  return (
-    `Your previous reply noted that assigned, unblocked work is still unfinished. ` +
-    `Continue executing and completing the remaining work now instead of stopping after a partial milestone or status reply.${holdRule} ` +
-    `Stop only when the deliverable is finished and verified, or when a genuine user-only decision or blocker requires stopping.`
-  );
-}
 
 export function decideUnfinishedWorkContinuation(input: {
   readonly thread: UnfinishedWorkThreadSlice;
@@ -1283,11 +1315,13 @@ export function decideUnfinishedWorkContinuation(input: {
     input.coordinatorThreadId,
     [triggerMessage, lastPersonMessage],
   );
+  const initialAssignmentId = initialAssignmentMessageId(input.runs, input.messages);
   const stopResolution = resolveActiveStopOrScopeLimit(
     orderedAuthority,
     input.allTurnItems,
     input.coordinatorThreadId,
     input.increment?.incrementId,
+    initialAssignmentId,
   );
   const stopButtonResolution = resolvePersonStopButtonState(
     input.runs,
@@ -1307,12 +1341,45 @@ export function decideUnfinishedWorkContinuation(input: {
   );
   const readOnlyOrSideQuestion =
     isPersonSideQuestion(triggerMessage, input.allTurnItems) ||
-    isReadOnlyOrReviewRequest(triggerMessage, input.allTurnItems, input.coordinatorThreadId);
+    isReadOnlyOrReviewRequest(
+      triggerMessage,
+      input.allTurnItems,
+      input.coordinatorThreadId,
+      initialAssignmentId,
+    );
   const completedRunHasWorkProgress = input.completedRunTurnItems.some((item) =>
     WORK_PROGRESS_TURN_ITEM_TYPES.has(item.type),
   );
   const latestAuthorityMessage = lastPersonMessage ?? triggerMessage;
   const latestAuthorityText = latestAuthorityMessage?.text ?? "";
+  const triggerIsUnfinishedContinuation = isUnfinishedWorkContinuationMessageId(triggerMessage?.id);
+  const hasAuthorityMessageNewerThanTrigger = (() => {
+    if (!triggerIsUnfinishedContinuation || latestAuthorityMessage === undefined) return false;
+    if (
+      latestAuthorityMessage.runId != null &&
+      String(latestAuthorityMessage.runId) === completedRun.id
+    ) {
+      return true;
+    }
+    const latestTs = timestampMs(latestAuthorityMessage.createdAt);
+    const triggerTs = timestampMs(triggerMessage?.createdAt ?? completedRun.startedAt);
+    if (latestTs !== null && triggerTs !== null && latestTs !== triggerTs) {
+      return latestTs > triggerTs;
+    }
+    const latestRunOrdinal =
+      latestAuthorityMessage.runId != null
+        ? (input.runs.find((r) => r.id === String(latestAuthorityMessage.runId))?.ordinal ?? -1)
+        : (input.runs.find((r) => String(r.userMessageId) === String(latestAuthorityMessage.id))
+            ?.ordinal ?? -1);
+    if (latestRunOrdinal !== -1 && latestRunOrdinal !== completedRun.ordinal) {
+      return latestRunOrdinal > completedRun.ordinal;
+    }
+    const triggerIdx = triggerMessage ? input.messages.indexOf(triggerMessage) : -1;
+    const latestIdx = input.messages.indexOf(latestAuthorityMessage);
+    return triggerIdx !== -1 && latestIdx > triggerIdx;
+  })();
+  const continuationTriggerWithoutNewerAuthority =
+    triggerIsUnfinishedContinuation && !hasAuthorityMessageNewerThanTrigger;
   const latestIsBareAffirmative =
     !blocksIncrementFromPriorStop &&
     latestAuthorityMessage !== undefined &&
@@ -1325,7 +1392,7 @@ export function decideUnfinishedWorkContinuation(input: {
       latestAuthorityMessage !== undefined &&
       !isStopOrPauseText(latestAuthorityText) &&
       isExplicitLiftPublicationHoldText(latestAuthorityText)) ||
-    isUnfinishedWorkContinuationMessageId(triggerMessage?.id) ||
+    continuationTriggerWithoutNewerAuthority ||
     (!blocksIncrementFromPriorStop &&
       latestAuthorityMessage !== undefined &&
       questionAnswerRequestId(String(latestAuthorityMessage.id)) !== null &&
@@ -1345,14 +1412,19 @@ export function decideUnfinishedWorkContinuation(input: {
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress && !latestIsWorkOrResumeDirective;
   // Fail closed on the increment path after a later stop-authority message (person,
-  // coordinator, or forwarded): tool progress alone (e.g. running `git commit` or
-  // `git push` to park WIP) must not restart the increment unless that follow-up is
-  // a recognized resume, work, steering, affirmative, or choice card answer.
+  // coordinator, or forwarded, including a mid-run steer during an automatic
+  // continuation): tool progress alone (e.g. committing WIP) must not restart the
+  // increment unless that follow-up is a recognized resume/work/steering directive.
   const hasLaterAuthorityFollowup =
     orderedAuthority.length > 1 &&
     latestAuthorityMessage !== undefined &&
-    isStopAuthorityMessage(latestAuthorityMessage, input.allTurnItems, input.coordinatorThreadId) &&
-    !isUnfinishedWorkContinuationMessageId(triggerMessage?.id);
+    isStopAuthorityMessage(
+      latestAuthorityMessage,
+      input.allTurnItems,
+      input.coordinatorThreadId,
+      initialAssignmentId,
+    ) &&
+    !continuationTriggerWithoutNewerAuthority;
   const laterFollowupBlocksIncrement =
     hasLaterAuthorityFollowup &&
     !latestIsWorkOrResumeDirective &&
