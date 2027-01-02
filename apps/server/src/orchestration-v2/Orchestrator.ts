@@ -15434,6 +15434,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projectionStore.getThreadRecords(threadId, ["runs"]),
           projectionStore.getHeldQueuedRuns(threadId),
         ]);
+        const latestExecuted = latestExecutedRun(runs);
+        if (latestExecuted?.id !== completedRunId || latestExecuted.status !== "completed") {
+          return;
+        }
         if (
           !nonPrClosureThreadEligible(
             thread,

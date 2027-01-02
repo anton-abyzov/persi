@@ -48,7 +48,7 @@ const EXPLICIT_UNFINISHED_DELIVERABLE = new RegExp(
     "(?<!\\b(?:nothing|none|no|no\\s+(?:work|tasks?|items?|chapters?|sections?|parts?|steps?|files?|deliverables?|edits?|changes?|revisions?))\\s+)\\b(?:remains?\\s+(?:unfinished|incomplete)|(?:(?:the|this|that|my|our|full|entire|remaining|overall|six-chapter|final)\\s+(?:[a-z0-9_-]+\\s+){0,2})?(?:work|task|tasks|t-\\d+|task\\s+\\d+|step\\s+\\d+|phase\\s+\\d+|increment(?:\\s+\\d{4}[a-z]?)?|feature|fix|implementation|migration|refactor|video|film|edit|edits|revision|chapter|chapters|chapter\\s+\\d+|section|sections|sectio",
     "n\\s+\\d+|deliverable|deliverables|tests?|build|verification|pr|pull\\s+request|branch|patch|plan|spec|change|changes|suite|cleanup|update|upgrade|rollout|release|render|export|draft|doc|docs|report|audit|review|scene|scenes|clip|clips|shot|shots|part|parts|item|items|rest|it)\\s+(?:is|are)\\s+(?:still\\s+)?(?:unfinished|incomplete)|(?:isn't|aren't)\\s+(?:yet\\s+)?(?:ready|finished|done|complete)(?:\\s+yet)?(?<=\\byet\\b|\\byet\\s+(?:ready|finished|done|complete))|(?:is|are)\\s+not\\s+(?:yet\\s+(?:ready|finishe",
     "d|done|complete)|(?:ready|finished|done|complete)\\s+yet)|(?:i|we)\\s+(?:still\\s+)?(?:have\\s+not|haven't)\\s+(?:yet\\s+)?(?:finished|completed|done)\\b[^.!?\\n]{0,60}(?:\\byet\\b|\\b(?:the|this|that|these|those|all|my|our)\\s+(?:[a-z0-9_-]+\\s+){0,2}(?:work|tasks?|steps?|phases?|items?|parts?|rest|increment|tests?|checks?|suite|changes?|edits?|revisions?|implementation|feature|fix|patch|migration|refactor|video|film|chapters?|sections?|scenes?|clips?|shots?|deliverables?|build|verification|render|export|draft|docs?|report|cleanup)\\b)|(?<!\\bno\\s+)work\\s+remains(?:\\s+(?:on|for|in|to\\s+be\\s+done))?|(?:the\\s+|this\\s+|that\\s+|my\\s+|our\\s+|full\\s+|entire\\s+|remaining\\s+)(?:[a-z0-9_-]+\\s+){0,2}(?:work|task|ta",
-    "sks|increment|feature|fix|implementation|migration|refactor|video|film|edit|edits|revision|chapter|chapters|section|sections|deliverable|deliverables|tests?|build|verification)\\s+(?:is|are)\\s+not\\s+(?:yet\\s+)?(?:complete|finished|done)|still\\s+(?:unfinished|incomplete)|(?:i|we)\\s+(?:still\\s+)?(?:need|have)\\s+to\\s+(?:implement|build|finish|complete|do|fix|write|add|update|render|export|run|verify|ship|merge)\\s+(?:t-\\d+|task\\s+\\d+|the\\s+(?:rest|remaining|other|next)\\b|(?:[a-z0-9_-]+\\s+){0,2}(?:tasks?|steps?|phases?|chapters?|sections?|scenes?|clips?|parts?|items?|tests?|files?|edits?|changes?|increment)\\b)|(?:(?:t-\\d+|task\\s+\\d+)(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)(?:t-\\d+|task\\s+\\d+)){0,20}|(?:the\\s+)?(?:remaining\\s+)?(?:tasks?|steps?|phases?|chapters?|sections?|items?))\\s+(?:is|are)\\s+still\\s+(?:open|pending|planned|unstarted|left|remaining|to\\s+do)|(?<!\\b(?:0|zero|no)\\s+)(?:[1-9]\\d*|one|two|three|four|five|six|seven|eight|nine|ten|several|multiple|some)\\s+(?:(?:open|pending|planned|unfinished|incomplete|more|remaining)\\s+)?(?:tasks?|steps?|phases?|chapters?|sections?|scenes?|clips?|(?:work|todo|action|checklist)\\s+items?|deliverables?)\\s+(?:(?:remain|remaining)(?!\\s+(?:in|on|at|inside|within|under|selected|checked|highlighted|visible|displayed|shown|enabled|disabled|cached|stored|saved|after\\s+(?:undo|refresh|reload|reset|login|logout|clicking|restarting))\\b)|are\\s+left|left\\s+to\\s+(?:do|finish|complete|implement|build)))\\b",
+    "sks|increment|feature|fix|implementation|migration|refactor|video|film|edit|edits|revision|chapter|chapters|section|sections|deliverable|deliverables|tests?|build|verification)\\s+(?:is|are)\\s+not\\s+(?:yet\\s+)?(?:complete|finished|done)|still\\s+(?:unfinished|incomplete)|(?:i|we)\\s+(?:still\\s+)?(?:need|have)\\s+to\\s+(?:implement|build|finish|complete|do|fix|write|add|update|render|export|run|verify|ship|merge)\\s+(?:t-\\d+|task\\s+\\d+|the\\s+(?:rest|remaining|other|next)\\b|(?:[a-z0-9_-]+\\s+){0,2}(?:tasks?|steps?|phases?|chapters?|sections?|scenes?|clips?|parts?|items?|tests?|files?|edits?|changes?|increment)\\b)|(?:(?:t-\\d+|task\\s+\\d+)(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)(?:t-\\d+|task\\s+\\d+)){0,20}|(?:the\\s+)?(?:remaining\\s+)?(?:tasks?|steps?|phases?|chapters?|sections?|items?))\\s+(?:is|are)\\s+still\\s+(?:open|pending|planned|unstarted|left|remaining|to\\s+do)|(?<!\\b(?:0|zero|no)\\s+)(?:[1-9]\\d*|one|two|three|four|five|six|seven|eight|nine|ten|several|multiple|some)\\s+(?:(?:open|pending|planned|unfinished|incomplete|more|remaining)\\s+)?(?:tasks?|steps?|phases?|chapters?|sections?|scenes?|clips?|(?:work|todo|action|checklist)\\s+items?|deliverables?)\\s+(?:(?:remain|remaining)(?!\\s+(?:in|on|at|inside|within|under|selected|checked|highlighted|visible|displayed|shown|enabled|disabled|cached|stored|saved|after\\s+(?:undo|refresh|reload|reset|login|logout|clicking|restarting))\\b)|are\\s+left|left\\s+to\\s+(?:do|finish|complete|implement|build))|(?<!\\bno\\s+)remaining\\s+(?:work|tasks?|items?|steps?)\\s*:\\s*(?!none\\b|nothing\\b|0\\b|zero\\b|n\\/a\\b)[a-z0-9][a-z0-9_-]*)\\b",
   ].join(""),
   "iu",
 );
@@ -135,8 +135,14 @@ const USER_DECISION_OR_APPROVAL_NEEDED = new RegExp(
     "\\bplease\\s+(?:add|enter|provide|approve|confirm|sign\\s+in|log\\s+in|unlock|supply|grant|enable|complete|finish|upload|let\\s+me\\s+know|tell\\s+me|choose|pick|decide|advise|clarify)\\b|",
     "\\byour\\s+(?:[a-z0-9_-]+\\s+){0,3}(?:setup|billing|account|card|payment|approval|review|sign[- ]?off|login|sign[- ]?in|credentials?|key|token|device|phone|mac|permission|consent|config(?:uration)?|subscription|input|decision|answer|reply|action|confirmation)\\s+(?:is|are)\\s+(?:needed|required|missing|incomplete|not\\s+(?:ready|complete|finished|done|set\\s+up))\\b",
   ].join(""),
-  "iu",
+  "giu",
 );
+
+const USER_NEED_PRIOR_NEGATOR =
+  /\b(?:no|none|nothing(?:\s+(?:else|here|there))?(?:\s+(?:is|are))?|neither|zero|not|without)\s*$/iu;
+
+const USER_NEED_TRAILING_NEGATOR =
+  /^\s*(?:is|are|remains?)\s+(?:not|no\s+longer)\s+(?:needed|required|necessary|blocking|pending|expected)\b/iu;
 
 const USER_ONLY_DEPENDENCY_SENTENCE =
   /\b(?:needs?|requires?|waiting\s+(?:on|for)|blocked\s+(?:on|by))\s+(?:your|the\s+user(?:'s)?|a\s+human|manual)\b|\bonly\s+(?:you|a\s+human|the\s+user|the\s+owner)\s+can\b|\byou\s+(?:need|have|must|should|will\s+need|still\s+need)\s+to\b|\byour\s+(?:[a-z0-9_-]+\s+){0,3}(?:setup|billing|account|card|payment|approval|review|sign[- ]?off|login|sign[- ]?in|credentials?|key|token|device|phone|mac|permission|consent|config(?:uration)?|subscription|input|decision|answer|reply|action|confirmation)\b|\b(?:so|please)\s+(?:add|enter|provide|approve|confirm|sign\s+in|log\s+in|unlock|supply|grant|enable|complete|finish|upload)\s+(?:a|an|the|your)\b|\b(?:out\s+of\s+scope|not\s+in\s+scope|upstream|third[- ]party|external(?:ly)?|other\s+team(?:'s)?|another\s+team(?:'s)?|pre[- ]?existing|unrelated)\b/iu;
@@ -147,11 +153,20 @@ export function replyAsksUserOrNeedsApproval(cleaned: string): boolean {
     .map((sentence) => sentence.trim())
     .filter((sentence) => sentence.length > 0);
   if (sentences.length === 0) return false;
-  return sentences.some(
-    (sentence) =>
-      !PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence) &&
-      (sentence.endsWith("?") || USER_DECISION_OR_APPROVAL_NEEDED.test(sentence)),
-  );
+  return sentences.some((sentence) => {
+    if (PAST_FIX_OR_UI_STATE_SENTENCE.test(sentence)) return false;
+    if (sentence.endsWith("?")) return true;
+    USER_DECISION_OR_APPROVAL_NEEDED.lastIndex = 0;
+    for (const match of sentence.matchAll(USER_DECISION_OR_APPROVAL_NEEDED)) {
+      const matchStart = match.index ?? 0;
+      const prefix = sentence.slice(0, matchStart);
+      const suffix = sentence.slice(matchStart + match[0].length);
+      if (!USER_NEED_PRIOR_NEGATOR.test(prefix) && !USER_NEED_TRAILING_NEGATOR.test(suffix)) {
+        return true;
+      }
+    }
+    return false;
+  });
 }
 
 const THIRD_PARTY_POSSESSIVE_SUBJECT =
@@ -164,8 +179,14 @@ const AUTH_OR_LICENSE_BLOCKER_SOURCE = [
   "(?:expired|missing|revoked)\\s+(?:[a-z0-9_-]+\\s+){0,2}(?:licen[cs]e(?:\\s+key)?|api\\s+key|access\\s+token|auth\\s+token|credentials?|password|passcode|secret(?:\\s+key)?|certificate)",
 ].join("|");
 
+const RATE_OR_USAGE_LIMIT_FAILURE_SOURCE = [
+  "(?:hit(?:ting)?|reached|exceeded|triggered|blocked\\s+by|throttled\\s+by|due\\s+to|failed\\s+(?:with|due\\s+to)|failing\\s+(?:with|due\\s+to))\\s+(?:(?:a|an|the)\\s+)?(?:usage|rate)\\s+limits?",
+  "(?:usage|rate)\\s+limits?\\s+(?:exceeded|reached|hit|exhausted|error|errors|blocked|blocking|throttled|throttling|triggered)",
+  "rate[- ]limited",
+].join("|");
+
 const BLOCKED_OR_EXTERNAL_FAILURE_CAUSE = new RegExp(
-  `\\b(?:credits?\\s+(?:ran\\s+out|exhausted|depleted)|out\\s+of\\s+(?:credits?|quota|tokens?)|usage\\s+limit|rate\\s+limit(?:ed)?|quota\\s+(?:exceeded|exhausted|reached)|(?:http\\s+(?:error\\s+)?|status(?:\\s+code)?\\s+|returns?\\s+|returned\\s+|failing\\s+with\\s+|failed\\s+with\\s+|got\\s+(?:an?\\s+)?|received\\s+(?:an?\\s+)?|hit\\s+(?:an?\\s+)?|throwing\\s+|threw\\s+)(?:401|403|404|429|500|502|503|504)\\b|unauthorized|forbidden|permission\\s+denied|access\\s+denied|service\\s+(?:outage|unavailable|down)|api\\s+(?:is\\s+)?(?:down|unavailable|outage|unreachable)|network\\s+(?:error|outage|unreachable)|blocked\\s+(?:by|on)\\b|${AUTH_OR_LICENSE_BLOCKER_SOURCE})\\b`,
+  `\\b(?:credits?\\s+(?:ran\\s+out|exhausted|depleted)|out\\s+of\\s+(?:credits?|quota|tokens?)|${RATE_OR_USAGE_LIMIT_FAILURE_SOURCE}|quota\\s+(?:exceeded|exhausted|reached)|(?:http\\s+(?:error\\s+)?|status(?:\\s+code)?\\s+|returns?\\s+|returned\\s+|failing\\s+with\\s+|failed\\s+with\\s+|got\\s+(?:an?\\s+)?|received\\s+(?:an?\\s+)?|hit\\s+(?:an?\\s+)?|throwing\\s+|threw\\s+)(?:401|403|404|429|500|502|503|504)\\b|unauthorized|forbidden|permission\\s+denied|access\\s+denied|service\\s+(?:outage|unavailable|down)|api\\s+(?:is\\s+)?(?:down|unavailable|outage|unreachable)|network\\s+(?:error|outage|unreachable)|blocked\\s+(?:by|on)\\b|${AUTH_OR_LICENSE_BLOCKER_SOURCE})\\b`,
   "iu",
 );
 
@@ -188,12 +209,13 @@ export function replyAcknowledgesStopOrPause(cleanedReply: string): boolean {
 const REVIEW_REPORT_CONTEXT =
   /\b(?:i\s+(?:have\s+)?reviewed\s+(?:the\s+|this\s+|your\s+)?(?:pr|pull\s+request|diff|patch|branch|changes?|code)\b|review\s+(?:summary|findings?|verdict|comments?|notes?)\b|verdict\s*:\s*(?:fix\s+first|request\s+changes|changes\s+requested|not\s+ready)\b)/iu;
 
-const BLOCKED_PRIOR_NEGATOR = /\b(?:not|no\s+longer|never|without\s+being|none|zero)\s*$/iu;
+const BLOCKED_PRIOR_NEGATOR =
+  /\b(?:not|no\s+longer|never|without(?:\s+being)?|none|zero|nothing(?:\s+(?:else|here|there))?(?:\s+(?:is|are|remains?))?|no(?:\s+(?:one|task|tasks|work|step|steps|item|items|part|parts))?(?:\s+(?:is|are))?|neither(?:\s+(?:is|are))?)\s*$/iu;
 
 const HARD_EXTERNAL_BLOCKER = new RegExp(
   [
     "\\b(?:credits?\\s+(?:ran\\s+out|exhausted|depleted)|out\\s+of\\s+(?:credits?|quota|tokens?)|",
-    "usage\\s+limit|rate\\s+limit(?:ed)?|quota\\s+(?:exceeded|exhausted|reached)|",
+    `${RATE_OR_USAGE_LIMIT_FAILURE_SOURCE}|quota\\s+(?:exceeded|exhausted|reached)|`,
     "service\\s+(?:outage|unavailable|down)|api\\s+(?:is\\s+)?(?:down|unavailable|outage|unreachable)|",
     "network\\s+(?:error|outage|unreachable)|",
     "blocked\\s+(?:by|on)\\b|blocked\\s*[:\\u2014\\u2013-]|",

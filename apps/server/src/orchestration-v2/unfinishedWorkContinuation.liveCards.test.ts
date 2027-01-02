@@ -1060,5 +1060,163 @@ describe("live question cards, multi-line briefs, and conditional stop rules", (
         `increment blocker: ${authOrLicenseReply}`,
       ).toBeNull();
     }
+
+    // Round 39: steering prefixes with trailing stop/closing clauses respect the stop,
+    // while pure steering follow-ups continue.
+    for (const steeringWithStop of [
+      "Use the old logo, I do not need the rest",
+      "Use pnpm and call it done",
+      "Use what we have and close it",
+      "Make sure nothing else changes",
+      "Use the old logo, we are all good",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+            personMsg("msg-2", steeringWithStop, "2027-01-01T10:05:00.000Z"),
+          ],
+          subagents: [],
+          increment: threeTaskInc(),
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "Updated as requested.",
+          defersToParent: false,
+        }),
+        `steering with stop should hold: ${steeringWithStop}`,
+      ).toBeNull();
+    }
+    const pureSteering = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "Use pnpm, not yarn", "2027-01-01T10:05:00.000Z"),
+      ],
+      subagents: [],
+      increment: threeTaskInc(),
+      completedRunId: "run-2",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Switched to pnpm.",
+      defersToParent: false,
+    });
+    expect(pureSteering?.kind).toBe("increment");
+
+    // Round 39: negated user-need / negated blocker / rate-limit feature prose still continues.
+    for (const nonBlockingReply of [
+      "T-01 is done. No input from you is needed.",
+      "T-01 is done. Nothing is blocked on you.",
+      "T-01 is done; the rate limit handling works.",
+    ]) {
+      const decision = decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", "Implement increment 2143.", "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        increment: threeTaskInc(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: nonBlockingReply,
+        defersToParent: false,
+      });
+      expect(decision?.kind, `non-blocking reply should continue: ${nonBlockingReply}`).toBe(
+        "increment",
+      );
+    }
+
+    // Round 39 nits: "Remaining work: T-02, T-03." admission, finish-line report-back,
+    // incidental "Use T-01 as the pattern.", and "Do not merge until CI is green."
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", "Build the dashboard.", "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Remaining work: T-02, T-03.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("admission");
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMsg("msg-1", "Build the dashboard.", "2027-01-01T10:00:00.000Z")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Remaining work: none.",
+        defersToParent: false,
+      }),
+    ).toBeNull();
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [
+          personMsg("msg-1", "Finish everything and report back to me", "2027-01-01T10:00:00.000Z"),
+        ],
+        subagents: [],
+        increment: threeTaskInc(),
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "T-01 is done.",
+        defersToParent: false,
+      })?.kind,
+    ).toBe("increment");
+    const usePatternInc = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [
+        personMsg(
+          "msg-1",
+          "Implement increment 2143. Use T-01 as the pattern.",
+          "2027-01-01T10:00:00.000Z",
+        ),
+      ],
+      subagents: [],
+      increment: threeTaskInc(),
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "T-01 reviewed.",
+      defersToParent: false,
+    });
+    expect(usePatternInc?.kind).toBe("increment");
+    const mergeUntilGreen = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+      messages: [
+        personMsg(
+          "msg-1",
+          "Implement increment 2143. Do not merge until CI is green.",
+          "2027-01-01T10:00:00.000Z",
+        ),
+      ],
+      subagents: [],
+      increment: threeTaskInc(),
+      completedRunId: "run-1",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "T-01 is done.",
+      defersToParent: false,
+    });
+    expect(mergeUntilGreen?.kind).toBe("increment");
+    expect(mergeUntilGreen?.preservesPublicationHold).toBe(false);
   });
 });

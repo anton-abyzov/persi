@@ -312,16 +312,28 @@ function cleanOptionLabel(label: string): string {
     .trim();
 }
 
-function hasSubstantiveAlternativeOptions(options: AskUserQuestionLike["options"]): boolean {
-  let affirmativeCount = 0;
+const ROUTINE_PROCESS_OPTION_LABEL =
+  /^(?:(?:yes|ok(?:ay)?|go\s+ahead\s+and)\s*[,:-]?\s*)?(?:(?:merge|squash(?:\s+and\s+merge)?|ship)(?:\s+(?:it|now|as[- ]is|(?:the|this)\s+(?:pr|pull\s+request|branch|fix|change)|pr\s*#?\d+))?(?:\s+(?:now|as[- ]is|first))?|(?:run|re-?run|do|start)\s+(?:(?:another|one\s+more|a\s+(?:second|third|fourth|fifth|\d+(?:st|nd|rd|th))|the\s+next)\s+)?(?:review(?:\s+(?:round|pass)(?:\s+#?\d+)?)?|round(?:\s+#?\d+)?(?:\s+of\s+review)?|re-?review|tests?|test\s+suite|checks?|lint|build|verification|verify)(?:\s+(?:first|now|again))?|re-?review(?:\s+(?:first|now))?|review\s+first|(?:close|complete)(?:\s+(?:it|now|(?:the|this)\s+increment|increment\s+\d{4}))?)$/iu;
+
+function hasSubstantiveAlternativeOptions(
+  options: AskUserQuestionLike["options"],
+  config?: { readonly allowRoutineProcessAlternatives?: boolean | undefined },
+): boolean {
+  const nonDeclineLabels: string[] = [];
   for (const option of options) {
     const label = cleanOptionLabel(option.label);
     if (label.length > 0 && !NEGATIVE_OR_DEFER_OPTION_LABEL.test(label)) {
-      affirmativeCount += 1;
-      if (affirmativeCount >= 2) return true;
+      nonDeclineLabels.push(label);
     }
   }
-  return false;
+  if (nonDeclineLabels.length < 2) return false;
+  if (
+    config?.allowRoutineProcessAlternatives === true &&
+    nonDeclineLabels.every((label) => ROUTINE_PROCESS_OPTION_LABEL.test(label))
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function isPlainYesNoOptionPair(options: AskUserQuestionLike["options"]): boolean {
@@ -674,8 +686,11 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
     );
   }
 
+  const hasRealProcessAlternatives = hasSubstantiveAlternativeOptions(question.options, {
+    allowRoutineProcessAlternatives: true,
+  });
   if (
-    !hasRealAlternatives &&
+    !hasRealProcessAlternatives &&
     sentenceAsksForProcessStep(
       questionOnly,
       question.header,

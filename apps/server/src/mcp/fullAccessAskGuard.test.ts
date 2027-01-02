@@ -1252,5 +1252,30 @@ describe("fullAccessAskRefusal", () => {
         `expected process_step_approval refusal for: ${reviewRoundCard}`,
       ).toBe("process_step_approval");
     }
+
+    // Round 39: routine review-round and merge cards whose non-decline options are all routine
+    // process steps are refused, while genuine non-routine alternatives remain cards.
+    for (const [question, options] of [
+      ["Run a 4th review round?", [{ label: "Run round 4" }, { label: "Merge as is" }]],
+      [
+        "The review cap of 3 is reached. Should I run a 4th review round?",
+        [{ label: "Run another round (Recommended)" }, { label: "Ship as is" }],
+      ],
+      [
+        "Should I merge PR #12?",
+        [{ label: "Merge now (Recommended)" }, { label: "Run another review first" }],
+      ],
+    ] as const) {
+      expect(
+        ask(question, [...options])?.category,
+        `expected process_step_approval refusal for: ${question}`,
+      ).toBe("process_step_approval");
+    }
+    expect(
+      ask("Should I merge PR #12?", [
+        { label: "Merge now" },
+        { label: "Hold for beta users first" },
+      ]),
+    ).toBeNull();
   });
 });
