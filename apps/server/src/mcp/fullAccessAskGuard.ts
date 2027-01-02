@@ -196,7 +196,7 @@ const UNVERIFIED_DUPLICATE =
   /\b(?:not\s+(?:yet\s+)?verified|haven't\s+(?:yet\s+)?verified|have\s+not\s+(?:yet\s+)?verified|unverified|haven't\s+checked\s+(?:the\s+)?checksum|have\s+not\s+checked\s+(?:the\s+)?checksum|not\s+sure\s+if\s+(?:they(?:'re|\s+are)|it(?:'s|\s+is))\s+(?:identical|backed\s+up|duplicate))\b/i;
 
 const DELETES_BOTH_OR_ORIGINAL =
-  /\b(?:delete|remove|clean ?up|prune|purge)\b[^.!?\n]{0,60}\b(?:both\s+copies|all\s+copies|and\s+(?:the\s+)?original(?:s|\s+\w+))\b/i;
+  /\b(?:(?:delete|remove|clean ?up|prune|purge)\b[^.!?\n]{0,60}\b(?:both\s+copies|all\s+copies|and\s+(?:the\s+)?original(?:s|\s+\w+))|(?:the\s+)?other\s+(?:is|holds?|contains?)\s+(?:the\s+)?(?:source|original|master|raw|primary)|source\s+(?:footage|recordings?|files?|videos?|photos?|backups?|originals?))\b/i;
 
 const MARKDOWN_LINK = /!?\[([^\]\n]{1,240})\]\([^)\n]+\)/gu;
 const INLINE_CODE_SPAN = /`([^`\n]+)`/gu;
@@ -405,10 +405,7 @@ function sentenceAsksForProcessStep(
   }
   const sentences = splitSentences(questionOnly);
   const unwrappedHeader = header ? unwrapLinksAndInlineCode(header) : "";
-  if (
-    SCOPE_OR_PRODUCT_DECISION_QUALIFIER.test(questionOnly) ||
-    (unwrappedHeader.length > 0 && SCOPE_OR_PRODUCT_DECISION_QUALIFIER.test(unwrappedHeader))
-  ) {
+  if (SCOPE_OR_PRODUCT_DECISION_QUALIFIER.test(combinedQuestionText)) {
     return false;
   }
   // Fail closed: every sentence in a refused process-step card must be a
@@ -582,7 +579,7 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
     DELETE_VERB.test(questionOnly) &&
     VERIFIED_DUPLICATE.test(combinedQuestionText) &&
     !UNVERIFIED_DUPLICATE.test(combinedQuestionText) &&
-    !DELETES_BOTH_OR_ORIGINAL.test(questionOnly)
+    !DELETES_BOTH_OR_ORIGINAL.test(combinedQuestionText)
   ) {
     return refusalMessage(
       "verified_duplicate_cleanup",

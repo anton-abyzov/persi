@@ -25,6 +25,7 @@ import {
   EXPLICIT_PREMATURE_STOP,
   extractAssignedIncrementTaskKeys,
   extractExcludedIncrementTaskKeys,
+  extractExplicitLiftPublicationHoldActions,
   extractScopedTaskKeys,
   isAdditiveTaskAssignmentText,
   isAffirmativeOrChoiceCardAnswerText,
@@ -50,6 +51,7 @@ import {
   stripNonProseForAdmission,
   stripPublicationHoldClauses,
   taskKeyForIncrementTaskId,
+  type PublicationHoldAction,
   type UnfinishedWorkAdmission,
 } from "./unfinishedWorkStopPolicy.ts";
 
@@ -516,27 +518,34 @@ function resolveActivePublicationHold(
   orderedMessages: ReadonlyArray<MessageProvenanceSlice>,
   turnItems?: ReadonlyArray<ControlTurnItemSlice>,
 ): boolean {
-  let personHold = false;
-  let otherHold = false;
+  const personHolds = new Set<PublicationHoldAction>();
+  const otherHolds = new Set<PublicationHoldAction>();
   for (const message of orderedMessages) {
     const text = normalizeApostrophes(message.text?.trim() ?? "");
     if (text.length === 0) continue;
     const isPerson = isGenuinePersonMessage(message, turnItems);
-    if (stripPublicationHoldClauses(text).hasPublicationHold) {
-      if (isPerson) personHold = true;
-      else otherHold = true;
-      continue;
-    }
-    if (isExplicitLiftPublicationHoldText(text)) {
-      if (isPerson) {
-        personHold = false;
-        otherHold = false;
+    const held = stripPublicationHoldClauses(text);
+    if (held.hasPublicationHold) {
+      const target = isPerson ? personHolds : otherHolds;
+      if (held.actions.size === 0) {
+        target.add("publish");
       } else {
-        otherHold = false;
+        for (const action of held.actions) target.add(action);
+      }
+    }
+    const lifted = extractExplicitLiftPublicationHoldActions(text);
+    if (lifted.size > 0) {
+      for (const action of lifted) {
+        if (isPerson) {
+          personHolds.delete(action);
+          otherHolds.delete(action);
+        } else {
+          otherHolds.delete(action);
+        }
       }
     }
   }
-  return personHold || otherHold;
+  return personHolds.size > 0 || otherHolds.size > 0;
 }
 
 interface IncrementTaskScope {
@@ -1262,8 +1271,8 @@ export function decideUnfinishedWorkContinuation(input: {
   const cleanedReply = stripNonProseForAdmission(input.completedAssistantText ?? "");
   const explicitPrematureStop = EXPLICIT_PREMATURE_STOP.test(cleanedReply);
   if (
-    !explicitPrematureStop &&
-    (replyAsksUserOrNeedsApproval(cleanedReply) || REQUESTED_STOP_ACKNOWLEDGMENT.test(cleanedReply))
+    replyAsksUserOrNeedsApproval(cleanedReply) ||
+    REQUESTED_STOP_ACKNOWLEDGMENT.test(cleanedReply)
   ) {
     return null;
   }

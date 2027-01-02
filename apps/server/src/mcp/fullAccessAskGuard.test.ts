@@ -1121,5 +1121,27 @@ describe("fullAccessAskRefusal", () => {
       ask("A Finder window covers the app. May I minimize it?", [{ label: "Yes" }, { label: "No" }])
         ?.category,
     ).toBe("ordinary_computer_use");
+    // Scope/product warnings inside option descriptions and source-footage deletion cards stay kept.
+    for (const [q, opts] of [
+      [
+        "Should I close increment 2143?",
+        [{ label: "Close it: T-05 was never implemented" }, { label: "Keep it open" }],
+      ],
+      [
+        "Should I complete increment 2143?",
+        [{ label: "Yes: AC-03 is not met, the export stays unimplemented" }, { label: "No" }],
+      ],
+      [
+        "Should I merge this change?",
+        [{ label: "Yes: Raises the price for everyone" }, { label: "No" }],
+      ],
+      ["Approve merging?", [{ label: "Yes: Removes the free tier" }, { label: "No" }]],
+      [
+        "Should I delete these folders? One holds a duplicate file set, the other is the source footage.",
+        [{ label: "Yes" }, { label: "No" }],
+      ],
+    ] as const) {
+      expect(ask(q, [...opts]), `expected card kept for: ${q}`).toBeNull();
+    }
   });
 });

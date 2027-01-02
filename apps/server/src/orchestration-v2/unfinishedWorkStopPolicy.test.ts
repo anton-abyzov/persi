@@ -374,13 +374,8 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
       expect(resumed?.kind, resume).toBe("increment");
     }
 
-    // Clause-initial imperative publish/merge instructions lift an earlier publication hold.
-    for (const lift of [
-      "Publish it now.",
-      "Ok, publish it",
-      "Yes, merge it",
-      "Approved. Publish it.",
-    ]) {
+    // Clause-initial imperative publish instructions lift an earlier publication hold.
+    for (const lift of ["Publish it now.", "Ok, publish it", "Approved. Publish it."]) {
       const lifted = decideUnfinishedWorkContinuation({
         thread: baseThread,
         shell: baseShell,

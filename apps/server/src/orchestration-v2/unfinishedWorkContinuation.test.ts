@@ -1360,5 +1360,112 @@ describe("unfinishedWorkContinuation", () => {
         defersToParent: false,
       })?.kind,
     ).toBe("increment");
+
+    // 7. "not blocked" wording never overrides a needed user approval or a completed status reply.
+    for (const approvalOrDoneReply of [
+      "I'm not blocked by CI any more, but I need your approval before I continue with the payment step.",
+      "I am not blocked on code; the remaining work needs your approval.",
+      "I am not blocked and nothing is remaining; all tests pass.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", "What is the status?", "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [],
+          completedAssistantText: approvalOrDoneReply,
+          defersToParent: false,
+        }),
+        `expected no continuation for: ${approvalOrDoneReply}`,
+      ).toBeNull();
+    }
+
+    // 8. Per-task approval gates ("Let me approve/test each task") stop between increment tasks.
+    for (const gatedBrief of [
+      "Implement increment 2143. Let me approve each task.",
+      "Implement increment 2143, but let me test each task.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMsg("msg-1", gatedBrief, "2027-01-01T10:00:00.000Z")],
+          subagents: [],
+          increment: activeIncrement(),
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "T-01 is done and ready for you to test.",
+          defersToParent: false,
+        }),
+        `expected per-task gate to stop continuation: ${gatedBrief}`,
+      ).toBeNull();
+    }
+
+    // 9. Publication holds are tracked per action: lifting deploy/merge does not lift publish/deploy holds.
+    const stillPublishedHeld = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMsg("msg-1", "Finish the film, do not publish.", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "Deploy to the preview", "2027-01-01T10:05:00.000Z"),
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: [{ type: "command_execution" }],
+      completedAssistantText: "Chapter 3 remains unfinished.",
+      defersToParent: false,
+    });
+    expect(stillPublishedHeld?.kind).toBe("admission");
+    expect(stillPublishedHeld?.preservesPublicationHold).toBe(true);
+
+    const stillDeployHeld = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMsg("msg-1", "Implement increment 2143, do not deploy.", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "Merge it", "2027-01-01T10:05:00.000Z"),
+      ],
+      subagents: [],
+      increment: activeIncrement(),
+      completedRunId: "run-2",
+      completedRunTurnItems: [{ type: "command_execution" }],
+      completedAssistantText: "Merged.",
+      defersToParent: false,
+    });
+    expect(stillDeployHeld?.kind).toBe("increment");
+    expect(stillDeployHeld?.preservesPublicationHold).toBe(true);
+
+    const mergeHoldLifted = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMsg("msg-1", "Implement increment 2143, do not merge.", "2027-01-01T10:00:00.000Z"),
+        personMsg("msg-2", "Yes, merge it", "2027-01-01T10:05:00.000Z"),
+      ],
+      subagents: [],
+      increment: activeIncrement(),
+      completedRunId: "run-2",
+      completedRunTurnItems: [{ type: "command_execution" }],
+      completedAssistantText: "Completed T-01.",
+      defersToParent: false,
+    });
+    expect(mergeHoldLifted?.kind).toBe("increment");
+    expect(mergeHoldLifted?.preservesPublicationHold).toBe(false);
   });
 });
