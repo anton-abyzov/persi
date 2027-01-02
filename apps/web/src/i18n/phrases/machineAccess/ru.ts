@@ -157,7 +157,7 @@ export const machineAccessRu: PhraseCatalog = {
     "Доступ можно менять раз в минуту, так что сейчас отправлять нечего.",
   "Asking {there} for a new term…": "Запрашиваем у {there} новый срок…",
   "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.":
-    "Всё ещё ждём {there}. При медленном соединении это может занять больше минуты. Окно можно закрыть: результат появится в строке.",
+    "Всё ещё ждём {there}. При медленном соединении это может занять больше минуты. Подсказку можно закрыть: результат появится в строке.",
   "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.":
     "У {here} нет рабочего ключа на {there}, поэтому нужен одноразовый код, созданный на {there}. Сначала вставьте его под этой строкой. Уже идущая там работа продолжится.",
   "That change did not go through. Refresh Machines and check this line before trying again.":

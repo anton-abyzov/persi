@@ -531,8 +531,7 @@ const make = Effect.gen(function* () {
         yield* recordAllow(target.id, { outcome: "rate_limited", access: input.access });
         return yield* new FleetWorkerGrantError({ reason: "rate_limited" });
       }
-      return yield* lock
-        .withLock(
+      return yield* lock.withLock(
           target.id,
           Effect.gen(function* () {
             const before = yield* readGrant(target);
@@ -556,12 +555,12 @@ const make = Effect.gen(function* () {
               durationMs: finished - now,
             });
             return workers;
-          }),
-        )
-        // The window that asked may give up first. A started change still finishes: stopping
-        // between the sign-in made there and the grant stored here would leave a session
-        // nobody holds, and the old grant on show.
-        .pipe(Effect.uninterruptible);
+            // The window that asked may give up first. A started change still finishes:
+            // stopping between the sign-in made there and the grant stored here would leave
+            // a session nobody holds, and the old grant on show. Waiting for the lock is not
+            // part of it: a caller that leaves while queued sends nothing.
+          }).pipe(Effect.uninterruptible),
+        );
     }).pipe(Effect.withSpan("FleetWorkerGrants.allow"));
 
   const stop: FleetWorkerGrants["Service"]["stop"] = (machineId) =>

@@ -610,12 +610,14 @@ export function OutgoingAccessControls({
   working = false,
   slow = false,
   changedAt = null,
+  extendedTo = null,
 }: {
   working?: boolean;
   /** The change under way passed its deadline with no answer. */
   slow?: boolean;
   /** When this window last changed this access, null when it has not. */
   changedAt?: number | null;
+  extendedTo?: string | null;
   access: OutgoingAccessLine;
   here: string;
   there: string;
@@ -662,6 +664,7 @@ export function OutgoingAccessControls({
             working={working}
             slow={slow}
             changedAt={changedAt}
+            extendedTo={extendedTo}
             error={access.error}
             needsCode={view.needsCode && !access.pairingCode.trim()}
             onConfirm={() => {

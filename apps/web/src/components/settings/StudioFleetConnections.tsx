@@ -406,7 +406,10 @@ export function StudioFleetConnections({
               onLine ? machine.workers : null,
             ),
           });
-          noteMachineActionDone(workKey(environmentId, machine.environmentId));
+          noteMachineActionDone(
+            workKey(environmentId, machine.environmentId),
+            allowed.workers.expiresAt,
+          );
         }
         // The list may have been read again since the press: the answer replaces what it says now.
         if (onLine) {

@@ -148,7 +148,7 @@ export const machineAccessDe: PhraseCatalog = {
     "Verlängert. {here} kann Arbeit auf {there} starten.",
   "Before this it ended {date}.": "Vorher endete er am {date}.",
   "This access changed less than a minute ago, so this change was not sent. Check the end date on this line and try again in a minute if it is still the old one.":
-    "Dieser Zugriff wurde vor weniger als einer Minute geändert, deshalb wurde diese Änderung nicht gesendet. Prüfen Sie das Enddatum in dieser Zeile und versuchen Sie es in einer Minute erneut, falls es noch das alte ist.",
+    "Dieser Zugriff wurde vor weniger als einer Minute geändert, deshalb wurde diese Änderung nicht gesendet. Prüfe das Enddatum in dieser Zeile und versuche es in einer Minute erneut, falls es noch das alte ist.",
   "Extended {here}'s access to {there}": "Zugriff von {here} auf {there} verlängert",
   "Extend now": "Jetzt verlängern",
   "This access changed less than a minute ago. It ends {date}.":
@@ -159,9 +159,9 @@ export const machineAccessDe: PhraseCatalog = {
     "Der Zugriff kann einmal pro Minute geändert werden, daher gibt es jetzt nichts weiter zu senden.",
   "Asking {there} for a new term…": "{there} wird um eine neue Laufzeit gebeten…",
   "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.":
-    "Es wird weiter auf {there} gewartet. Bei langsamer Verbindung kann das länger als eine Minute dauern. Sie können dies schließen: Die Zeile zeigt das Ergebnis.",
+    "Es wird weiter auf {there} gewartet. Bei langsamer Verbindung kann das länger als eine Minute dauern. Du kannst dies schließen: Die Zeile zeigt das Ergebnis.",
   "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.":
-    "{here} hat keinen funktionierenden Schlüssel auf {there}, daher ist ein auf {there} erstellter Einmalcode nötig. Fügen Sie ihn zuerst unter dieser Zeile ein. Dort laufende Arbeit geht weiter.",
+    "{here} hat keinen funktionierenden Schlüssel auf {there}, daher ist ein auf {there} erstellter Einmalcode nötig. Füge ihn zuerst unter dieser Zeile ein. Dort laufende Arbeit geht weiter.",
   "That change did not go through. Refresh Machines and check this line before trying again.":
-    "Diese Änderung wurde nicht übernommen. Aktualisieren Sie „Rechner“ und prüfen Sie diese Zeile, bevor Sie es erneut versuchen.",
+    "Diese Änderung wurde nicht übernommen. Aktualisiere „Rechner“ und prüfe diese Zeile, bevor du es erneut versuchst.",
 };

@@ -143,7 +143,7 @@ export const machineAccessZh: PhraseCatalog = {
     "访问权限每分钟只能更改一次，所以现在没有更多可发送的内容。",
   "Asking {there} for a new term…": "正在向 {there} 请求新期限…",
   "Still waiting for {there}. On a slow connection this can take more than a minute. You can close this: the line shows the result.":
-    "仍在等待 {there}。连接较慢时可能需要一分钟以上。可以关闭此窗口：结果会显示在该行。",
+    "仍在等待 {there}。连接较慢时可能需要一分钟以上。可以关闭此提示：结果会显示在该行。",
   "{here} has no working key on {there}, so this needs a one-time code made on {there}. Paste it under this line first. Work already running there continues.":
     "{here} 在 {there} 上没有可用的密钥，因此需要在 {there} 上生成的一次性代码。请先将其粘贴到此行下方。那里正在运行的工作会继续。",
   "That change did not go through. Refresh Machines and check this line before trying again.":

@@ -39,9 +39,22 @@ export function useMachineAction(key: string) {
 // second send inside the other machine's one-minute limit. Kept beside the lease: the
 // card, its popup and the access notice all change the same grant.
 let changed = new Map<string, number>();
-export function noteMachineActionDone(key: string, at: number = Date.now()) {
+// The end each change answered with. The list is read again after the answer and can
+// lag or fail, so the result is told from the answer itself.
+let ends = new Map<string, string | null>();
+export function noteMachineActionDone(
+  key: string,
+  expiresAt: string | null = null,
+  at: number = Date.now(),
+) {
   changed = new Map(changed).set(key, at);
+  ends = new Map(ends).set(key, expiresAt);
   for (const listener of listeners) listener();
+}
+/** The end the last change under `key` answered with, null when none is known. */
+export function useMachineActionDoneEnd(key: string) {
+  const read = () => ends.get(key) ?? null;
+  return useSyncExternalStore(subscribe, read, read);
 }
 /** When the change under `key` last went through in this window, null when it has not. */
 export function useMachineActionDoneAt(key: string) {

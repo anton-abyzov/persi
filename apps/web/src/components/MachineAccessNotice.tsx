@@ -36,6 +36,7 @@ import { workAccessResult } from "./settings/machineAccessCopy";
 import { serverReaches } from "./settings/machinesSettings.logic";
 import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
 import { Button } from "./ui/button";
+import { extendRefusal } from "./settings/extendAccess.logic";
 import { toastManager } from "./ui/toast";
 
 const HiddenNews = Schema.Array(Schema.String);
@@ -238,9 +239,9 @@ function EndingNotice({
             news.machine.workers ?? null,
           ),
         });
-      if (!failure) noteMachineActionDone(key);
+      if (!failure) noteMachineActionDone(key, workers.expiresAt);
     } catch (failure) {
-      setError(actionError(failure));
+      setError(extendRefusal(failure, tx) ?? actionError(failure));
     } finally {
       operation.finish();
     }

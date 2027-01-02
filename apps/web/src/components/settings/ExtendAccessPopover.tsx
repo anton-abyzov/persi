@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { StudioFleetWorkers } from "@specweave-studio/contracts/studioFleet";
 import { useLocale, useTx } from "../../i18n";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import {
   EXTEND_COOLDOWN_MS,
@@ -26,6 +27,7 @@ export function ExtendAccessPopover({
   working,
   slow,
   changedAt,
+  extendedTo = null,
   error,
   needsCode = false,
   onConfirm,
@@ -42,6 +44,8 @@ export function ExtendAccessPopover({
   readonly slow: boolean;
   /** When this window last changed this access, null when it has not. */
   readonly changedAt: number | null;
+  /** The end that change answered with. The line can still show the old one. */
+  readonly extendedTo?: string | null;
   /** Why the last change from this line did not take. */
   readonly error: string | null;
   /** The change needs a code made on the other machine, and none is pasted. */
@@ -75,13 +79,15 @@ export function ExtendAccessPopover({
     if (!open || changedAt === null) return;
     const left = changedAt + EXTEND_COOLDOWN_MS - Date.now();
     if (left <= 0) return;
-    const timer = setTimeout(() => setNow(Date.now()), left);
+    // A timer may fire a moment early, which would leave the minute unfinished for good.
+    const timer = setTimeout(() => setNow(Date.now()), left + 50);
     return () => clearTimeout(timer);
   }, [open, changedAt]);
 
+  const succeeded = changedAt !== null && changedAt !== since.current;
   const phase = extendPhase({
     sent,
-    succeeded: changedAt !== null && changedAt !== since.current,
+    succeeded,
     working,
     waited,
     slow,
@@ -91,6 +97,16 @@ export function ExtendAccessPopover({
     { here, there, access: workers.access, expiresAt: workers.expiresAt, locale, needsCode },
     tx,
   );
+  // The answer's own end: the line is read again after it and can still show the old one.
+  const end = succeeded ? (extendedTo ?? workers.expiresAt) : workers.expiresAt;
+  // A failure that arrives while the popup is closed has nowhere to show but a toast.
+  const told = useRef(error);
+  useEffect(() => {
+    if (error && error !== told.current && !open)
+      toastManager.add({ type: "error", title: there, description: tx(error) });
+    told.current = error;
+  }, [error, open, there, tx]);
+  const recentEnd = extendedTo ?? workers.expiresAt;
   const send = () => {
     pressed.current = true;
     before.current = { expiresAt: workers.expiresAt };
@@ -100,7 +116,10 @@ export function ExtendAccessPopover({
   };
   const result =
     phase === "done"
-      ? extendResult({ here, there, previous: before.current, next: workers, locale }, tx)
+      ? extendResult(
+          { here, there, previous: before.current, next: { expiresAt: end }, locale },
+          tx,
+        )
       : null;
   const close = (
     <Button size="xs" variant="outline" onClick={() => setOpen(false)}>
@@ -114,7 +133,7 @@ export function ExtendAccessPopover({
         if (next) {
           // A popup opened on a change already under way follows it to its answer.
           pressed.current = false;
-          before.current = null;
+          if (!working) before.current = null;
           since.current = changedAt;
           setSent(working);
           setNow(Date.now());
@@ -173,9 +192,9 @@ export function ExtendAccessPopover({
           ) : phase === "recent" ? (
             <>
               <p role="status">
-                {workers.expiresAt
+                {recentEnd
                   ? tx("This access changed less than a minute ago. It ends {date}.", {
-                      date: endOf(workers.expiresAt, locale),
+                      date: endOf(recentEnd, locale),
                     })
                   : tx("This access changed less than a minute ago.")}
               </p>
