@@ -502,13 +502,16 @@ extension LiveEngine {
         let shouldPersist = !controller.persistedInitialSync || (controller.wasRunning && !running)
         controller.wasRunning = running
         if shouldPersist {
-          if !controller.persistedInitialSync {
-            Self.startupSignposter.emitEvent("ThreadSynced", "\(projection.thread.id, privacy: .public)")
-          }
-          controller.persistedInitialSync = true
-          persistController(controller, projection: projection)
-          if controller.target == lastOpenedTarget {
-            persistLaunchSnapshot()
+          let key = ThreadSnapshotCache.cacheKey(environmentId: controller.environmentId, threadId: projection.thread.id)
+          if machines[controller.environmentId] != nil, !deletedThreadKeys.contains(key) {
+            if !controller.persistedInitialSync {
+              Self.startupSignposter.emitEvent("ThreadSynced", "\(projection.thread.id, privacy: .public)")
+            }
+            controller.persistedInitialSync = true
+            persistController(controller, projection: projection)
+            if controller.target == lastOpenedTarget {
+              persistLaunchSnapshot()
+            }
           }
         }
       }
@@ -530,15 +533,14 @@ extension LiveEngine {
   }
 
   func persistControllerIfSynchronized(_ controller: SessionController) {
-    guard machines[controller.environmentId] != nil,
-          controller.isSynchronized,
-          let projection = controller.projection else { return }
-    let key = ThreadSnapshotCache.cacheKey(environmentId: controller.environmentId, threadId: projection.thread.id)
-    guard !deletedThreadKeys.contains(key) else { return }
+    guard controller.isSynchronized, let projection = controller.projection else { return }
     persistController(controller, projection: projection)
   }
 
   private func persistController(_ controller: SessionController, projection: ThreadProjection) {
+    guard machines[controller.environmentId] != nil else { return }
+    let key = ThreadSnapshotCache.cacheKey(environmentId: controller.environmentId, threadId: projection.thread.id)
+    guard !deletedThreadKeys.contains(key) else { return }
     let snapshot = cachedThreadSnapshot(for: controller, projection: projection)
     // Keep at most the single active launch target in `prehydratedThreads` (bounded)
     // so closed chats remain strictly capped by `retainedThreadLimit` and disk LRU.
@@ -645,7 +647,7 @@ extension LiveEngine {
       assign(session, \.machineSettling, false)
       assign(session, \.sendBlockedReason, SyncError.unknownMachine.localizedDescription)
       assign(session, \.teamRulesNotice, nil)
-      assign(session, \.isStale, controller.projection != nil)
+      assign(session, \.isStale, controller.projection != nil || !session.rows.isEmpty)
       assign(session, \.subscriptionHeld, false)
       return
     }
@@ -658,8 +660,11 @@ extension LiveEngine {
     assign(session, \.isStale, controller.projection != nil && (!online || !controller.isSynchronized))
     assign(session, \.subscriptionHeld, controller.heldUntilNewSocket)
 
-    let shell = controller.threadId.flatMap(entry.thread)
-    let displayedShell = shell ?? controller.threadId.flatMap(entry.effectiveThread)
+    let locallyDeleted = controller.threadId.map {
+      deletedThreadKeys.contains(ThreadSnapshotCache.cacheKey(environmentId: controller.environmentId, threadId: $0))
+    } ?? false
+    let shell = locallyDeleted ? nil : controller.threadId.flatMap(entry.thread)
+    let displayedShell = locallyDeleted ? nil : (shell ?? controller.threadId.flatMap(entry.effectiveThread))
     let project = (controller.projectId ?? shell?.projectId).flatMap(entry.project)
     let displayedProject = project ?? (controller.projectId ?? displayedShell?.projectId).flatMap(entry.effectiveProject)
     switch controller.target {
@@ -685,8 +690,8 @@ extension LiveEngine {
         assign(session, \.subtitle, ChatSession.threadSubtitle(projectTitle, machine: name, isPersonal: displayedProject?.isPersonal == true))
       }
     }
-    // The shell drops a deleted thread at once, so the projection is what still knows.
-    let threadDeleted = controller.projection?.thread.deletedAt != nil
+    // The shell drops a deleted thread at once, so the projection (or local tombstone) is what still knows.
+    let threadDeleted = locallyDeleted || controller.projection?.thread.deletedAt != nil
     let threadArchived = shell?.isArchived ?? (controller.projection?.thread.archivedAt != nil)
     assign(session, \.sendBlockedReason, blockedReason(controller.target, entry: entry, project: project, threadArchived: threadArchived, threadDeleted: threadDeleted))
     assign(session, \.teamRulesNotice, ChatTeamRulesNotice.make(
@@ -1118,6 +1123,7 @@ extension LiveEngine {
       if let openController = controllers[target] {
         openController.isSynchronized = false
         openController.projection = nil
+        refreshMeta(openController)
       }
       if lastOpenedTarget == target { lastOpenedTarget = nil }
       if let threadCache {

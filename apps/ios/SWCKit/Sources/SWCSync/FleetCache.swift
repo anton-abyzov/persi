@@ -144,6 +144,7 @@ public actor FleetCache {
   public func dismissed() -> Set<String> { load().dismissed }
 
   public func dismiss(_ environmentId: String) {
+    snapshotVersions[environmentId, default: 0] &+= 1
     change { $0.dismissed.insert(environmentId) }
     try? FileManager.default.removeItem(at: shellURL(environmentId))
     decodedSnapshots[environmentId] = nil
