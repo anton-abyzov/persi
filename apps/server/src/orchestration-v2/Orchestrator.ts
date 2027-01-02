@@ -13399,20 +13399,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (recoveryStopped) return;
       const recoveredResult = resultTransfers.length > 0;
 
+      const previousCompletedRun =
+        childRun.status !== "completed" &&
+        isUnfinishedWorkContinuationMessageId(childRun.userMessageId)
+          ? childControls.runs
+              .filter(
+                (candidate) => candidate.status === "completed" && runRanAfter(childRun, candidate),
+              )
+              .toSorted((left, right) =>
+                runRanAfter(left, right) ? -1 : runRanAfter(right, left) ? 1 : 0,
+              )[0]
+          : undefined;
       const childResult = yield* projectionStore.getThreadRecords(
         childThreadId,
         ["messages", "turnItems"],
         {
           messageRoles: ["assistant"],
-          messageRunIds: [childRun.id],
+          messageRunIds:
+            previousCompletedRun === undefined
+              ? [childRun.id]
+              : [childRun.id, previousCompletedRun.id],
           turnItemRunId: childRun.id,
           turnItemTypes: ["assistant_message", "error"],
         },
       );
+      const previousCompletedTurnItems =
+        previousCompletedRun === undefined
+          ? []
+          : (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+              turnItemRunId: previousCompletedRun.id,
+              turnItemTypes: ["assistant_message"],
+            })).turnItems;
       const childProjection = {
         ...childControls,
         messages: childResult.messages,
-        turnItems: childResult.turnItems,
+        turnItems:
+          previousCompletedTurnItems.length === 0
+            ? childResult.turnItems
+            : [...childResult.turnItems, ...previousCompletedTurnItems],
       };
       const parentProjection = yield* projectionStore.getThreadRecords(
         parentThreadId,
@@ -13420,7 +13444,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         { turnItemTypes: ["subagent"], messageRoles: ["user"] },
       );
       const now = yield* DateTime.now;
-      const result = subagentResultForRun(childProjection, childRun);
+      const result = subagentResultForRun(childProjection, childRun, {
+        previousCompletedRun,
+      });
       const parentRun =
         task.runId === null
           ? undefined
@@ -15361,12 +15387,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     }).pipe(
-      Effect.catchTag("ServiceUpdateInProgressError", () =>
-        Effect.logDebug("Unfinished-work continuation held for service update", {
-          threadId,
-          runId: completedRunId,
-        }).pipe(Effect.andThen(holdForUpdate)),
-      ),
+      Effect.catchTags({
+        ServiceUpdateInProgressError: () =>
+          Effect.logDebug("Unfinished-work continuation held for service update", {
+            threadId,
+            runId: completedRunId,
+          }).pipe(Effect.andThen(holdForUpdate)),
+      }),
       Effect.catchCause((cause) =>
         Effect.logWarning("Unfinished-work continuation failed", {
           threadId,

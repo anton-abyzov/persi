@@ -39,6 +39,8 @@ import {
   messageTextTargetsIncrementOrTasks,
   normalizeApostrophes,
   PUBLICATION_HOLD_PATTERN,
+  hasUnnegatedStopPauseOrHoldWord,
+  replyAcknowledgesStopOrPause,
   replyAsksUserOrNeedsApproval,
   replyStatesExternalWaitOrOwnership,
   REQUESTED_STOP_ACKNOWLEDGMENT,
@@ -438,6 +440,7 @@ function resolveActiveStopOrScopeLimit(
   };
   let personStop: ActiveStopState | null = null;
   let otherStop: ActiveStopState | null = null;
+  let seenWorkAssignment = false;
   for (const message of orderedMessages) {
     const isPerson = isGenuinePersonMessage(message, turnItems);
     const text = normalizeApostrophes(message.text?.trim() ?? "");
@@ -467,7 +470,25 @@ function resolveActiveStopOrScopeLimit(
       }
       continue;
     }
+    const isWorkOrResume =
+      isExplicitResumeOrWidenDirective(message) || isNewWorkAssignmentDirective(message);
+    if (isWorkOrResume) {
+      seenWorkAssignment = true;
+    }
     if (isPerson) {
+      if (
+        seenWorkAssignment &&
+        !isWorkOrResume &&
+        questionAnswerRequestId(String(message.id)) === null &&
+        hasUnnegatedStopPauseOrHoldWord(text)
+      ) {
+        personStop = {
+          scopedTaskKeys: extractScopedTaskKeys(text),
+          readOnly: false,
+          incrementBlockedOnly: false,
+        };
+        continue;
+      }
       personStop = advanceStopState(personStop, message);
       otherStop = advanceStopState(otherStop, message);
     } else {
@@ -1284,8 +1305,15 @@ export function decideUnfinishedWorkContinuation(input: {
     isExplicitResumeOrWidenDirective(latestAuthorityMessage) ||
     isNewWorkAssignmentDirective(latestAuthorityMessage) ||
     isUnfinishedWorkContinuationMessageId(triggerMessage?.id) ||
-    (typeof latestAuthorityMessage?.text === "string" &&
-      questionAnswerRequestId(latestAuthorityMessage.text) !== null);
+    (latestAuthorityMessage !== undefined &&
+      questionAnswerRequestId(String(latestAuthorityMessage.id)) !== null);
+  if (
+    !explicitPrematureStop &&
+    !latestIsWorkOrResumeDirective &&
+    replyAcknowledgesStopOrPause(cleanedReply)
+  ) {
+    return null;
+  }
   const nonDirectiveWithoutWorkProgress =
     !completedRunHasWorkProgress && !latestIsWorkOrResumeDirective;
   const admission = detectUnfinishedWorkAdmission(input.completedAssistantText, {

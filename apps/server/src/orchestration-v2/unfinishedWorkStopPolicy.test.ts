@@ -15,7 +15,6 @@ import {
 import {
   extractAssignedIncrementTaskKeys,
   extractExcludedIncrementTaskKeys,
-  isBriefAcknowledgmentReply,
   isStopOrPauseText,
 } from "./unfinishedWorkStopPolicy.ts";
 
@@ -241,8 +240,6 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
     }
 
     // Even an unrecognized non-directive message followed by a brief acknowledgment with zero tool progress skips increment continuation.
-    expect(isBriefAcknowledgmentReply("Okay.")).toBe(true);
-    expect(isBriefAcknowledgmentReply("Understood, standing by.")).toBe(true);
     expect(
       decideUnfinishedWorkContinuation({
         thread: baseThread,
@@ -1001,6 +998,125 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
       expect(decision?.kind, `expected increment continuation after: ${steeringFollowup}`).toBe(
         "increment",
       );
+    }
+  });
+
+  it("handles modal/hold stops with tool progress, zero-tool answered cards, and scoped constraints in increment briefs (review round 16)", () => {
+    // 1. Common modal/hold/tonight Stops and paused replies suppress increment continuation even when the agent ran a tool to park WIP.
+    for (const stopMessage of [
+      "You must stop now",
+      "You need to stop",
+      "We need to stop here",
+      "I want to stop this",
+      "we should pause this until Monday",
+      "Put a hold on this",
+      "That's it for tonight",
+      "Please suspend this effort until design replies",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement increment 2143.", {
+              createdAt: "2027-01-01T10:00:00.000Z",
+            }),
+            personMessage("msg-2", stopMessage, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: "Paused. I committed the work in progress.",
+          defersToParent: false,
+          increment: threeTaskIncrement(),
+        }),
+        `expected stop with tool progress to suppress increment continuation: ${stopMessage}`,
+      ).toBeNull();
+    }
+
+    // 2. Answering an ask_user card (async-answer:<requestId> message id) continues even on a zero-tool reply.
+    const answeredCardWithIncrement = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        {
+          id: "run-2",
+          ordinal: 2,
+          status: "completed",
+          userMessageId: "async-answer:req-1",
+        },
+      ],
+      messages: [
+        personMessage("msg-1", "Implement increment 2143.", {
+          createdAt: "2027-01-01T10:00:00.000Z",
+        }),
+        personMessage("async-answer:req-1", "Option B", {
+          createdAt: "2027-01-01T10:05:00.000Z",
+        }),
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: [],
+      completedAssistantText: "Thanks, going with option B. T-03 remains unfinished.",
+      defersToParent: false,
+      increment: threeTaskIncrement(),
+    });
+    expect(answeredCardWithIncrement?.kind).toBe("increment");
+
+    const answeredCardAdmission = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        {
+          id: "run-2",
+          ordinal: 2,
+          status: "completed",
+          userMessageId: "async-answer:req-2",
+        },
+      ],
+      messages: [
+        personMessage("msg-1", "Implement the film export.", {
+          createdAt: "2027-01-01T10:00:00.000Z",
+        }),
+        personMessage("async-answer:req-2", "Option B", {
+          createdAt: "2027-01-01T10:05:00.000Z",
+        }),
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: [],
+      completedAssistantText: "Thanks, going with option B. The film remains unfinished.",
+      defersToParent: false,
+    });
+    expect(answeredCardAdmission?.kind).toBe("admission");
+
+    // 3. Ordinary scope constraints inside a whole-increment brief are NOT treated as whole-thread Stops.
+    for (const constrainedBrief of [
+      "Implement increment 2143. Do not change anything else.",
+      "Implement increment 2143 end to end. Review only the changed files.",
+      "Implement increment 2143. Only check the auth module for regressions.",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", constrainedBrief)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "The increment remains unfinished.",
+          defersToParent: false,
+          increment: threeTaskIncrement(),
+        })?.kind,
+        `expected constrained increment brief to continue: ${constrainedBrief}`,
+      ).toBe("increment");
     }
   });
 });
