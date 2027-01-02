@@ -1101,6 +1101,8 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
       "Implement increment 2143. Do not change anything else.",
       "Implement increment 2143 end to end. Review only the changed files.",
       "Implement increment 2143. Only check the auth module for regressions.",
+      "Implement increment 2143. Only T-03 needs a migration.",
+      "Implement increment 2143. Ask me before any payment.",
     ]) {
       expect(
         decideUnfinishedWorkContinuation({
@@ -1118,5 +1120,65 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
         `expected constrained increment brief to continue: ${constrainedBrief}`,
       ).toBe("increment");
     }
+
+    // 4. Single-task scope messages (including "T-01 only", "Do T-01 and come back to me",
+    // "Please do T-01 for me", "Implement T-01 for me", and Russian "Сделай T-01") must NEVER
+    // start T-02 or T-03 once T-01 is done.
+    for (const singleTaskLimit of [
+      "T-01 only",
+      "Do T-01 and come back to me",
+      "Please do T-01 for me",
+      "Implement T-01 for me",
+      "Сделай T-01",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+          messages: [personMessage("msg-1", singleTaskLimit)],
+          subagents: [],
+          completedRunId: "run-1",
+          completedRunTurnItems: [{ type: "file_change" }],
+          completedAssistantText: "T-01 is done and tested.",
+          defersToParent: false,
+          increment: threeTaskIncrement(),
+        }),
+        `expected single-task scope to stop after T-01: ${singleTaskLimit}`,
+      ).toBeNull();
+    }
+
+    // 5. "Do nothing until I get back" stops both as a standalone message and after an increment brief.
+    expect(isStopOrPauseText("Do nothing until I get back")).toBe(true);
+    expect(isStopOrPauseText("Do nothing for now")).toBe(true);
+    expect(isStopOrPauseText("Sit tight until I am back")).toBe(true);
+    expect(isStopOrPauseText("Keep going until I get back")).toBe(false);
+    expect(isStopOrPauseText("Implement increment 2143. Do not publish until I get back.")).toBe(
+      false,
+    );
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: [
+          { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+          { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+        ],
+        messages: [
+          personMessage("msg-1", "Implement increment 2143-x-y.", {
+            createdAt: "2027-01-01T10:00:00.000Z",
+          }),
+          personMessage("msg-2", "Do nothing until I get back", {
+            createdAt: "2027-01-01T10:05:00.000Z",
+          }),
+        ],
+        subagents: [],
+        completedRunId: "run-2",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Understood, holding here.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      }),
+    ).toBeNull();
   });
 });

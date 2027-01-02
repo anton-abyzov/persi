@@ -1064,10 +1064,17 @@ describe("fullAccessAskRefusal", () => {
     // while bare routine merge/close questions stay refused.
     for (const qualifiedQuestion of [
       "Should I close 2143 even though AC-03 is not met?",
+      "Can I close increment 2143 with AC-03 unmet?",
+      "Should I close 2143 with AC-03 unmet?",
+      "Close increment 2143? AC-03 was never implemented.",
       "Should we close the increment without the iOS part?",
       "Shall I merge the change that raises the price for existing users?",
       "Should I merge the branch that drops Windows support?",
       "Should I merge PR #12? Elena rejected it yesterday.",
+      "Should we ship this PR? Two P1 findings are open.",
+      "Ship this branch now? Dana wants it held until Monday.",
+      "Should I run preflight on your iPhone?",
+      "Should I post a comment on the PR in the upstream project?",
     ]) {
       expect(
         ask(qualifiedQuestion, [{ label: "Yes" }, { label: "No" }]),

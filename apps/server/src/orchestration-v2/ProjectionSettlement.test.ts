@@ -334,7 +334,9 @@ it.effect.each([
         },
       });
     const written = DateTime.subtract(now, { hours: 2 });
+    const mergedAt = DateTime.subtract(now, { hours: 1 });
     const routineAt = DateTime.subtract(now, { minutes: 30 });
+    const autoContinueAt = DateTime.subtract(now, { minutes: 20 });
     const forwardedAt = DateTime.subtract(now, { minutes: 15 });
     yield* message("written", "user", "web", written);
     yield* store.apply({
@@ -359,6 +361,46 @@ it.effect.each([
       },
     });
     yield* store.apply({
+      id: EventId.make("event:settlement:auto-continue"),
+      type: "message.updated",
+      threadId,
+      occurredAt: autoContinueAt,
+      payload: {
+        createdBy: "user",
+        creationSource: "server",
+        id: MessageId.make("message:unfinished-continue:test-run"),
+        threadId,
+        runId: null,
+        nodeId: null,
+        role: "user",
+        text: "Continue unfinished work",
+        attachments: [],
+        streaming: false,
+        createdAt: autoContinueAt,
+        updatedAt: autoContinueAt,
+      },
+    });
+    yield* message("notification", "agent", "provider", now);
+
+    // Routines, automatic unfinished-work continuations, and agent wakes do NOT advance the stamp.
+    const [beforeForward] = yield* store.getSettlementCandidates(threadId);
+    assert.isDefined(beforeForward);
+    assert.equal(DateTime.formatIso(beforeForward.latestUserMessageAt!), DateTime.formatIso(now));
+    assert.equal(
+      DateTime.formatIso(beforeForward.latestUserAuthoredMessageAt!),
+      DateTime.formatIso(written),
+    );
+    const shellBeforeForward = (yield* store.getShellSnapshot()).threads.find(
+      (thread) => thread.id === threadId,
+    );
+    assert.equal(
+      DateTime.formatIso(shellBeforeForward!.latestUserAuthoredMessageAt!),
+      DateTime.formatIso(written),
+    );
+
+    // Coordinator-forwarded user words (`createdBy: "user"` + `senderThreadId`) DO advance the
+    // anchor and stop auto-settlement after an earlier merge.
+    yield* store.apply({
       id: EventId.make("event:settlement:forwarded"),
       type: "message.updated",
       threadId,
@@ -366,35 +408,43 @@ it.effect.each([
       payload: {
         createdBy: "user",
         creationSource: "mcp",
-        senderThreadId: ThreadId.make("thread:other-worker"),
+        senderThreadId: ThreadId.make("thread:coordinator"),
         id: MessageId.make("message:settlement:forwarded"),
         threadId,
         runId: null,
         nodeId: null,
         role: "user",
-        text: "Forwarded note",
+        text: "Forwarded user follow-up",
         attachments: [],
         streaming: false,
         createdAt: forwardedAt,
         updatedAt: forwardedAt,
       },
     });
-    yield* message("notification", "agent", "provider", now);
-
-    const [candidate] = yield* store.getSettlementCandidates(threadId);
-    assert.isDefined(candidate);
-    assert.equal(DateTime.formatIso(candidate.latestUserMessageAt!), DateTime.formatIso(now));
+    const [afterForward] = yield* store.getSettlementCandidates(threadId);
+    assert.isDefined(afterForward);
     assert.equal(
-      DateTime.formatIso(candidate.latestUserAuthoredMessageAt!),
-      DateTime.formatIso(written),
+      DateTime.formatIso(afterForward.latestUserAuthoredMessageAt!),
+      DateTime.formatIso(forwardedAt),
     );
-    // The shell carries the same stamp, which orders the Working section.
-    const shellThread = (yield* store.getShellSnapshot()).threads.find(
+    assert.isNull(
+      resolveAutoSettlementAt({
+        thread: afterForward,
+        pullRequest: {
+          state: "merged",
+          mergedAt: DateTime.formatIso(mergedAt),
+        },
+        nowMs: DateTime.toEpochMillis(now),
+        autoSettleAfterDays: null,
+        autoSettleOnMerge: true,
+      }),
+    );
+    const shellAfterForward = (yield* store.getShellSnapshot()).threads.find(
       (thread) => thread.id === threadId,
     );
     assert.equal(
-      DateTime.formatIso(shellThread!.latestUserAuthoredMessageAt!),
-      DateTime.formatIso(written),
+      DateTime.formatIso(shellAfterForward!.latestUserAuthoredMessageAt!),
+      DateTime.formatIso(forwardedAt),
     );
   }).pipe(Effect.provide(testLayer)),
 );

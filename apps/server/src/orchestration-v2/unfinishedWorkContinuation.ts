@@ -565,7 +565,6 @@ function resolveIncrementTaskScope(
     const excludedKeys = extractExcludedIncrementTaskKeys(text);
     const isResumeOrWiden = isExplicitResumeOrWidenDirective(message);
     const isNewWork = isNewWorkAssignmentDirective(message);
-    const isStop = isUserStopOrPauseRequest(message, turnItems, coordinatorThreadId);
     if (isResumeOrWiden && taskKeys.size === 0) {
       assigned = null;
       if (excludedKeys.size > 0) {
@@ -575,7 +574,7 @@ function resolveIncrementTaskScope(
       }
       continue;
     }
-    if (taskKeys.size > 0 && (isNewWork || isResumeOrWiden || isStop)) {
+    if (taskKeys.size > 0 && !isSideQuestionText(text)) {
       if (isAdditiveTaskAssignmentText(text)) {
         if (assigned !== null) {
           for (const key of taskKeys) assigned.add(key);
