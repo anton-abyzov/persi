@@ -115,6 +115,9 @@ const AGENT_WRITTEN_GATE =
 const AGENT_GATE_PROTECTED_ACTION =
   /\b(?:(?:(?:should|may|can|shall)\s+(?:i|we)|(?:not\s+)?to|don't|do\s+not|never)\s+(?:e-?mail|message|dm|text)\b|(?:e-?mailing|messaging|contact(?:ing|s)?|reach(?:ing)?\s+out\s+to)\b|e-?mail\s+(?:the\s+|a\s+|an\s+|my\s+|our\s+|all\s+)?(?:customers?|clients?|users?|vendors?|partners?|subscribers?|him|her|them)\b|call(?:ing)?\s+(?:the\s+|a\s+|an\s+|my\s+|our\s+)?(?:customers?|clients?|users?|vendors?|partners?|support|owner|person|human|him|her|them|phone|mobile)\b|shut(?:ting)?\s+(?:it\s+|them\s+|this\s+|that\s+|the\s+[a-z0-9_-]+\s+)?down\b|shutdown\b|power(?:ing)?\s+(?:it\s+|them\s+|this\s+|that\s+)?off\b|drop(?:ping|s)?\s+(?:it|them|this|that|(?:the\s+|a\s+|this\s+)?(?:db|database|databases|table|tables|schema|collection|index|cluster|volume|disk|drive|partition|bucket|prod|production))\b|wip(?:e|es|ing|ed)\b|format(?:ting|s|ted)?\s+(?:it|them|this|that|(?:the\s+|a\s+|this\s+)?(?:disk|drive|volume|partition|machine|device|mac|usb|sd\s+card))\b|eras(?:e|es|ing|ed)\b|purg(?:e|es|ing|ed)\b|destroy(?:s|ing|ed)?\b|terminat(?:e|es|ing|ed)\s+(?:it|them|this|that|(?:the\s+|a\s+|this\s+)?(?:server|instance|vm|cluster|account|service|machine|host|node|droplet|db|database))\b)/i;
 
+const AGENT_GATE_SUBSTANTIVE_CHOICE_QUESTION =
+  /\b(?:should\s+(?:i|we)|which\s+(?:one|option|approach|design|database|db|storage|library|framework|provider|model|engine|format|layout|palette|theme|name|path|tool|service|vendor))\b[^.!?\n]*\b(?:use|pick|choose|select|adopt|prefer|implement|build|support|keep|target)\b[^.!?\n]*\bor\b(?![^.!?\n]*\b(?:stop|pause|halt|wait|skip|abort|cancel|follow\s+(?:the\s+)?brief)\b)/i;
+
 const AGENT_GATE_PROTECTED_NAMED_CONTACT =
   /\b(?:[Ee]-?mail|[Cc]all|[Tt]ext|[Mm]essage)(?:ing)?\s+(?!(?:Gate|Step|Phase|Task|Check|Test|API|CLI|MCP|RPC|HTTP|SQL|UI|DB)\b)[A-Z][a-z]{1,24}\b/u;
 
@@ -150,7 +153,7 @@ const PROCESS_STEP_TARGETS: ReadonlyArray<RegExp> = [
       "(?![^.!?\\n]{0,40}\\b(?:against|on|targeting)\\s+(?:(?:the|a|an|this|that|our|their)\\s+)?",
       "(?:customer|client|partner|external|public|live|prod(?:uction)?|staging|third[- ]party)(?:\\s+[a-z0-9_-]+){0,2}\\b)|",
       "\\b(?:build\\s+and\\s+test|lint\\s+and\\s+test|format\\s+and\\s+lint|typecheck\\s+and\\s+test)",
-      "(?:\\s+(?:it|this|the\\s+(?:app|repo|project|package|workspace|changes|branch|code)))?(?=\\s*(?:$|[?!.,;]))",
+      "(?:\\s+(?:it|this|steps?|checks?|the\\s+(?:app|repo|project|package|workspace|changes|branch|code)))?(?=\\s*(?:$|[?!.,;]))",
     ].join(""),
     "i",
   ),
@@ -363,7 +366,7 @@ function splitSentences(text: string): ReadonlyArray<string> {
 const ALLOWED_ROUTINE_STEP_TAIL = new RegExp(
   [
     "^(?:",
-    "(?:suite|scripts?|pass(?:\\s+#?\\d+)?|round(?:\\s+#?\\d+)?|run|checks?|tests?|now|again|today|here|first|next|please|locally|only|yet|",
+    "(?:suite|scripts?|steps?|pass(?:\\s+#?\\d+)?|round(?:\\s+#?\\d+)?|run|checks?|tests?|now|again|today|here|first|next|please|locally|only|yet|",
     "(?:on|in|for|of)\\s+(?:(?:the|this|that|our|my)\\s+)?",
     "(?:pr(?:\\s*#?\\d+)?|pull\\s+request(?:\\s*#?\\d+)?|branch|increment(?:\\s+#?\\d{4}[a-z]?(?:-[a-z0-9-]+)?)?|commit|fix|change|changes|task|worktree|repo|repository|git\\s+config|m\\d+|local(?:host)?)(?:\\s*:\\s*(?:run\\s+it|proceed|go\\s+ahead))?|",
     "to\\s+(?:open|create|update)\\s+(?:a\\s+|the\\s+|this\\s+)?(?:pr|pull\\s+request)|",
@@ -675,7 +678,8 @@ function classifyAvoidableQuestion(question: AskUserQuestionLike): FullAccessAsk
   if ((hasFraming || questionOnly.includes("?")) && AGENT_WRITTEN_GATE.test(combinedQuestionText)) {
     if (
       AGENT_GATE_PROTECTED_ACTION.test(combinedQuestionText) ||
-      AGENT_GATE_PROTECTED_NAMED_CONTACT.test(combinedQuestionText)
+      AGENT_GATE_PROTECTED_NAMED_CONTACT.test(combinedQuestionText) ||
+      AGENT_GATE_SUBSTANTIVE_CHOICE_QUESTION.test(questionOnly)
     ) {
       return null;
     }

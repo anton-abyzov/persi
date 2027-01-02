@@ -12,6 +12,7 @@ import {
   detectUnfinishedWorkAdmission,
   extractAssignedIncrementTaskKeys,
   extractExcludedIncrementTaskKeys,
+  extractExplicitLiftPublicationHoldActions,
   isAffirmativeOrChoiceCardAnswerText,
   isNewWorkAssignmentText,
   isStopOrPauseText,
@@ -1358,6 +1359,89 @@ describe("live question cards, multi-line briefs, and conditional stop rules", (
       expect(dec?.preservesPublicationHold, `preservesPublicationHold: ${holdBrief}`).toBe(true);
       expect(dec?.prompt).toContain("Keep any user-set restriction intact");
     }
+
+    // Round 49: negated continue/start/move without approval, unpossessed per-task review gates,
+    // plain-word user blockers on remaining tasks, and conditional merge mentions keeping merge holds.
+    const decideRound49 = (texts: ReadonlyArray<string>, completedAssistantText: string) =>
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: baseShell,
+        runs: texts.map((_, idx) => ({
+          id: `run-${idx + 1}`,
+          ordinal: idx + 1,
+          status: "completed" as const,
+          userMessageId: `msg-${idx + 1}`,
+        })),
+        messages: texts.map((text, idx) =>
+          personMsg(`msg-${idx + 1}`, text, `2027-01-01T10:0${idx}:00.000Z`),
+        ),
+        subagents: [],
+        increment: threeTaskInc(),
+        completedRunId: `run-${texts.length}`,
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText,
+        defersToParent: false,
+      });
+
+    for (const gatedBrief of [
+      "Implement increment 2143. Do not continue without my approval.",
+      "Implement increment 2143. Do not start the next task without my approval.",
+      "Implement increment 2143. Never move to the next task without asking me.",
+      "Implement increment 2143. Get approval after each task.",
+      "Implement increment 2143. Get approval between tasks.",
+      "Implement increment 2143. Ask for approval after every task.",
+      "Implement increment 2143. Ask before starting each task.",
+      "Implement increment 2143. I will review after each task.",
+      "Implement increment 2143. Show me the design before you build it.",
+    ]) {
+      expect(decideRound49([gatedBrief], "T-01 is done."), `gated brief: ${gatedBrief}`).toBeNull();
+    }
+
+    for (const blockerReply of [
+      "T-01 is done. T-02 cannot start until you plug in the phone.",
+      "T-01 is done. I could not finish T-02: the staging database password is not in the vault.",
+    ]) {
+      expect(
+        decideRound49(["Implement increment 2143."], blockerReply),
+        `plain-word blocker: ${blockerReply}`,
+      ).toBeNull();
+    }
+
+    for (const conditionalMention of [
+      "Before you are ready to merge, rebase it.",
+      "When you are ready to merge, let me know.",
+      "Make sure to rebase it before you are ready to merge.",
+    ]) {
+      expect(
+        extractExplicitLiftPublicationHoldActions(conditionalMention).size,
+        conditionalMention,
+      ).toBe(0);
+    }
+    expect(
+      decideRound49(
+        ["Implement increment 2143. Do not merge.", "Before you are ready to merge, rebase it."],
+        "Rebased and finished T-01.",
+      ),
+    ).toBeNull();
+    const keptAfterContinue = decideRound49(
+      [
+        "Implement increment 2143. Do not merge.",
+        "Before you are ready to merge, rebase it.",
+        "Continue",
+      ],
+      "Rebased and finished T-01.",
+    );
+    expect(keptAfterContinue?.kind).toBe("increment");
+    expect(keptAfterContinue?.preservesPublicationHold).toBe(true);
+    const keptSteering = decideRound49(
+      [
+        "Implement increment 2143. Do not merge.",
+        "Make sure to rebase it before you are ready to merge.",
+      ],
+      "Rebased and finished T-01.",
+    );
+    expect(keptSteering?.kind).toBe("increment");
+    expect(keptSteering?.preservesPublicationHold).toBe(true);
 
     // Round 40 Finding 4: status/reporting initial requests never trigger admission implementation continuations.
     for (const statusReq of [

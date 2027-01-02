@@ -1346,5 +1346,17 @@ describe("fullAccessAskRefusal", () => {
         `expected protected question to remain a card: ${protectedCard}`,
       ).toBeNull();
     }
+
+    // Round 49 nits: real choices mentioning a brief stay cards; routine "... steps?" is refused.
+    expect(
+      ask("The worker brief forbids changing the schema. Should I use Postgres or SQLite?", [
+        { label: "Postgres" },
+        { label: "SQLite" },
+      ]),
+    ).toBeNull();
+    expect(
+      ask("May I run the preflight and build-and-test steps?", [{ label: "Yes" }, { label: "No" }])
+        ?.category,
+    ).toBe("process_step_approval");
   });
 });
