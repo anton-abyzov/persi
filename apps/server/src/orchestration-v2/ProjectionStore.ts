@@ -4962,8 +4962,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 )
                 AND COALESCE(node.run_id, owner.run_id, r.run_id) = r.run_id
             )
-          -- One native probe per instance per minute. Never-checked stops go first.
-          ORDER BY json_extract(t.payload_json, '$.limitRecovery.availability.checkedAt') ASC,
+          -- Manual requests get the next probe. Rotate routine checks oldest first.
+          ORDER BY (json_extract(t.payload_json, '$.limitRecovery.checkNow') IS 1) DESC,
+                   json_extract(t.payload_json, '$.limitRecovery.availability.checkedAt') ASC,
                    t.thread_id
         `;
         const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
@@ -9100,9 +9101,12 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               })
               .toSorted(
                 (left, right) =>
+                  Number(right.limitRecovery?.checkNow === true) -
+                    Number(left.limitRecovery?.checkNow === true) ||
                   (left.limitRecovery?.availability?.checkedAt ?? "").localeCompare(
                     right.limitRecovery?.availability?.checkedAt ?? "",
-                  ) || left.id.localeCompare(right.id),
+                  ) ||
+                  left.id.localeCompare(right.id),
               ),
           ),
         ),

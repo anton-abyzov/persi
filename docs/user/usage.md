@@ -190,9 +190,12 @@ For Codex, **Auto-continue when usage is available** waits for a fresh check of 
 usage on the same account and profile, even after the estimated reset. If the allowance
 returns early, the thread can continue early. A changed account follows the separate
 subscription change rule. If Persi cannot verify the original account, the thread stays
-stopped. **Check now** requests a new reading.
+stopped. Choose **Use current account** to allow auto-continue on the signed-in account.
+Persi still checks its allowance before starting. **Check now** requests a new reading
+without changing the account.
 
-Persi checks the longest-waiting threads first, including threads it has never checked.
+Manual checks get the next available probe. For automatic checks, Persi starts with
+threads it has never checked, then checks the oldest reading first.
 It spaces automatic starts on the same provider instance at least 5 seconds apart.
 Queued messages follow the recovery turn when it completes. For providers that report
 usage windows, a fresh reading can show a refill before the announced reset. If a limit

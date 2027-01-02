@@ -330,6 +330,8 @@ export const en = {
   "limit.check.allowedOff": "Last check allowed ordinary usage. Tick Auto-continue to continue.",
   "limit.check.denied": "This profile still denies ordinary usage.",
   "limit.check.changed": "The account or profile changed. Automatic recovery is blocked.",
+  "limit.check.unbound": "Persi could not verify the original account. Auto-continue is paused.",
+  "limit.check.useCurrent": "Use current account",
   "limit.project.ask": "This project asks before switching providers.",
   "limit.next.sameAccount": "Persi will continue when this account has room.",
   "limit.check.unverified":

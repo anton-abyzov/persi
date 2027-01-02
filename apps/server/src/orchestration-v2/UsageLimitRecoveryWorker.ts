@@ -164,23 +164,22 @@ export function limitRecoveryCommand(
     signedInMs > stopMs &&
     signedInMs <= nowMs;
   const early = permitted || accountChanged || roomEarly || signedIn;
+  const needsProof = recovery.availability !== undefined || recovery.armedAffinity !== undefined;
   if (
     !recovery.autoResume ||
     (!early && !waited) ||
     // A Codex availability check binds the old account's pool; another
     // subscription with room is proof of its own.
-    ((recovery.availability !== undefined || recovery.armedAffinity) &&
-      !permitted &&
-      !accountChanged) ||
+    (needsProof && !permitted && !accountChanged) ||
     recoverySnoozeBlocks(thread, nowMs, early)
   )
     return null;
   // Its own id, so a refused early resume never blocks the one at the reset.
-  // A Codex stop whose availability check saw the old pool keeps the mark
+  // A Codex stop bound before or during a check keeps the mark
   // after the reset too: the change is its only permission, and the
   // orchestrator refuses a plain id there, spending it for good.
   const mark =
-    !permitted && accountChanged && (!waited || recovery.availability !== undefined)
+    !permitted && accountChanged && (!waited || needsProof)
       ? accountChangeMark(accountChangedMs)
       : !permitted && !waited && roomEarly
         ? earlyRoomMark(stopMs)

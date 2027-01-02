@@ -313,6 +313,8 @@ export const ko: Messages = {
     "마지막 확인에서 일반 사용이 허용되었습니다. 계속하려면 자동 계속을 선택하세요.",
   "limit.check.denied": "이 프로필은 여전히 일반 사용이 허용되지 않습니다.",
   "limit.check.changed": "계정 또는 프로필이 변경되었습니다. 자동 복구가 차단되었습니다.",
+  "limit.check.unbound": "원래 계정을 확인할 수 없어 자동 계속을 일시 중지했습니다.",
+  "limit.check.useCurrent": "현재 계정 사용",
   "limit.project.ask": "이 프로젝트에서는 제공업체를 전환하기 전에 확인합니다.",
   "limit.next.sameAccount": "이 계정의 사용 한도가 확보되면 Persi가 작업을 재개합니다.",
   "limit.check.unverified":

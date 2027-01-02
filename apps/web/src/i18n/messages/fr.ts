@@ -337,6 +337,9 @@ export const fr: Messages = {
     "La dernière vérification autorisait l’utilisation normale. Cochez « Reprendre automatiquement » pour continuer.",
   "limit.check.denied": "Ce profil refuse toujours l’utilisation normale.",
   "limit.check.changed": "Le compte ou le profil a changé. La reprise automatique est bloquée.",
+  "limit.check.unbound":
+    "Persi n’a pas pu vérifier le compte initial. La reprise automatique est suspendue.",
+  "limit.check.useCurrent": "Utiliser le compte actuel",
   "limit.project.ask":
     "Dans ce projet, Persi demande votre accord avant de changer de fournisseur.",
   "limit.next.sameAccount": "Persi reprendra dès que ce compte aura du quota disponible.",

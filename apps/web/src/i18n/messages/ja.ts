@@ -322,6 +322,8 @@ export const ja: Messages = {
   "limit.check.denied": "このプロファイルではまだ通常の使用が許可されていません。",
   "limit.check.changed":
     "アカウントまたはプロファイルが変わりました。自動復帰はブロックされています。",
+  "limit.check.unbound": "元のアカウントを確認できないため、自動再開を一時停止しています。",
+  "limit.check.useCurrent": "現在のアカウントを使用",
   "limit.project.ask": "このプロジェクトでは、プロバイダーを切り替える前に確認します。",
   "limit.next.sameAccount": "このアカウントの利用枠が回復すると、Persi が自動的に再開します。",
   "limit.check.unverified":

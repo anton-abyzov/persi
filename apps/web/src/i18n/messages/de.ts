@@ -345,6 +345,9 @@ export const de: Messages = {
   "limit.check.denied": "Dieses Profil verweigert weiterhin normale Nutzung.",
   "limit.check.changed":
     "Das Konto oder Profil hat sich geändert. Die automatische Wiederaufnahme ist blockiert.",
+  "limit.check.unbound":
+    "Persi konnte das ursprüngliche Konto nicht bestätigen. Die automatische Fortsetzung pausiert.",
+  "limit.check.useCurrent": "Aktuelles Konto verwenden",
   "limit.project.ask": "In diesem Projekt fragt Persi vor einem Anbieterwechsel nach.",
   "limit.next.sameAccount": "Persi fährt fort, sobald dieses Konto wieder Kapazität hat.",
   "limit.check.unverified":

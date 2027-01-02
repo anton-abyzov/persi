@@ -274,7 +274,9 @@ export function ResetCountdown({
 }
 
 export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBannerStackItem {
-  const { runId, resetAt, recovery, provider } = props;
+  const { runId, resetAt, provider } = props;
+  const recovery =
+    props.recovery?.runId === runId && props.recovery.resetAt === resetAt ? props.recovery : null;
   const name = provider?.displayName?.trim();
   const account =
     provider?.driver === "acpRegistry" &&
@@ -291,12 +293,7 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
   const fallback = props.changedSinceLimit ? null : props.fallback;
   const blocked =
     recovery?.availability?.status === "changed" || recovery?.availability?.reason === "unbound";
-  const autoContinuing =
-    !blocked &&
-    !props.changedSinceLimit &&
-    recovery?.runId === runId &&
-    recovery.resetAt === resetAt &&
-    recovery.autoResume;
+  const autoContinuing = !blocked && !props.changedSinceLimit && recovery?.autoResume === true;
   return {
     id: `usage-limit-recovery:${runId}`,
     variant: "warning",
@@ -316,7 +313,14 @@ export function usageLimitRecoveryBannerItem(props: RecoveryProps): ComposerBann
       />
     ),
     // The auto-continue checkbox always shows; without a reset time it says why it is off.
-    actions: <RecoveryActions key={`${runId}:${resetAt}`} {...props} fallback={fallback ?? null} />,
+    actions: (
+      <RecoveryActions
+        key={`${runId}:${resetAt}`}
+        {...props}
+        recovery={recovery}
+        fallback={fallback ?? null}
+      />
+    ),
     // Up to four buttons plus a status line: beside the title they squeezed it to 0 px.
     actionsLayout: "wrap-below",
   };
@@ -379,7 +383,7 @@ function RecoveryActions({
     }
     setPending(false);
   }
-  async function toggle(action: "resume" | "snooze" | "check") {
+  async function toggle(action: "resume" | "snooze" | "check" | "confirm") {
     if (action === "snooze" && !snoozed && Date.parse(resetAt ?? "") <= Date.now()) {
       setError(tr("limit.error.resetPassed"));
       setNowMs(Date.now());
@@ -391,11 +395,13 @@ function RecoveryActions({
       await onChange({
         runId,
         resetAt,
-        ...(action === "check"
-          ? { checkNow: true }
-          : action === "resume"
-            ? { autoResume: !scheduled }
-            : { snooze: !snoozed }),
+        ...(action === "confirm"
+          ? { autoResume: true, checkNow: true }
+          : action === "check"
+            ? { checkNow: true }
+            : action === "resume"
+              ? { autoResume: !scheduled }
+              : { snooze: !snoozed }),
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : tr("limit.error.recovery"));
@@ -558,6 +564,16 @@ function RecoveryActions({
       ) : null}
       {credits ? <CreditRecoveryAction {...credits} /> : null}
       {apiCredits ? <ApiCreditRecoveryAction {...apiCredits} /> : null}
+      {canCheck && scheduled && recovery?.availability?.reason === "unbound" ? (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={pending}
+          onClick={() => void toggle("confirm")}
+        >
+          {tr("limit.check.useCurrent")}
+        </Button>
+      ) : null}
       {canCheck ? (
         <Button
           size="xs"
@@ -588,7 +604,9 @@ function RecoveryActions({
               ? tr("limit.check.denied")
               : recovery.availability.status === "changed"
                 ? tr("limit.check.changed")
-                : tr("limit.check.unverified")}
+                : recovery.availability.reason === "unbound"
+                  ? tr("limit.check.unbound")
+                  : tr("limit.check.unverified")}
         </p>
       ) : null}
       {error ? (

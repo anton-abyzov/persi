@@ -273,7 +273,7 @@ it.effect.each([
             },
           })).observation,
         );
-    }).pipe(Effect.provide(Availability.layer), Effect.provide(deps));
+    }).pipe(Effect.provide(Layer.provideMerge(Availability.layer, deps)));
   }),
 );
 
@@ -364,7 +364,7 @@ it.effect(
           const sweep = yield* makeSweep;
           yield* sweep();
           yield* sweep();
-        }).pipe(Effect.provide(Availability.layer), Effect.provide(deps));
+        }).pipe(Effect.provide(Layer.provideMerge(Availability.layer, deps)));
         assert.deepEqual(
           commands.map((c) => c.type),
           scenario === "policy"
@@ -397,6 +397,16 @@ it("strips client-forged permission observations and policy-arm markers", () => 
     resetAt: null,
     checkNow: true,
   });
+});
+
+it("keeps the subscription change mark after reset before a bound stop gets its first probe", () => {
+  const thread = candidate();
+  const at = Date.parse(resetAt) + 1000;
+  const bound = { ...thread, limitRecovery: { ...thread.limitRecovery!, explicitArm: false } };
+  assert.isNull(limitRecoveryCommand(bound, true, at));
+  const resume = limitRecoveryCommand(bound, true, at, false, false, at - 1);
+  assert.equal(resume?.type, "message.dispatch");
+  assert.include(String(resume?.commandId), `:acct:${at - 1}:`);
 });
 
 it("requires fresh proof and preserves cancellation, snooze, CAS and repeated-failure fences", () => {
@@ -524,7 +534,7 @@ it.effect("freezes identity at arm time and refuses an account change before the
       assert.equal(probes, 0);
       current = { ...current, checkedAt: "1969-12-31T23:00:00.000Z" };
       assert.isNull(yield* service.bind(id));
-    }).pipe(Effect.provide(Availability.layer), Effect.provide(deps));
+    }).pipe(Effect.provide(Layer.provideMerge(Availability.layer, deps)));
   }),
 );
 
