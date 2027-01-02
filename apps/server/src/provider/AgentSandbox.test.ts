@@ -31,6 +31,8 @@ import {
   filterAllowedDirectories,
   findLinuxBwrap,
   findMacosSandboxExec,
+  isAgentSandboxMissingCommandExit,
+  unwrapAgentSandboxCommand,
   withAgentSandboxEnv,
   wrapCommandWithAgentSandbox,
   wrapCommandWithAgentSandboxSync,
@@ -777,5 +779,82 @@ describe("AgentSandbox", () => {
     } finally {
       layout.cleanup();
     }
+  });
+
+  it("detects sandbox wrapper execvp ENOENT exits and unwraps sandboxed commands", () => {
+    assert.strictEqual(
+      isAgentSandboxMissingCommandExit({
+        sandboxKind: "macos-seatbelt",
+        targetCommand: "/tmp/missing-agent",
+        exitCode: 71,
+        stderr:
+          "sandbox-exec: execvp() of '/tmp/missing-agent' failed: No such file or directory\n",
+      }),
+      true,
+    );
+    assert.strictEqual(
+      isAgentSandboxMissingCommandExit({
+        sandboxKind: "macos-seatbelt",
+        targetCommand: "/tmp/missing-agent",
+        exitCode: 1,
+        stderr:
+          "sandbox-exec: execvp() of '/tmp/missing-agent' failed: No such file or directory\n",
+      }),
+      false,
+    );
+    assert.strictEqual(
+      isAgentSandboxMissingCommandExit({
+        sandboxKind: "linux-bwrap",
+        targetCommand: "/tmp/missing-agent",
+        exitCode: 1,
+        stderr: "bwrap: execvp /tmp/missing-agent: No such file or directory\n",
+      }),
+      true,
+    );
+    assert.strictEqual(
+      isAgentSandboxMissingCommandExit({
+        sandboxKind: "none",
+        targetCommand: "/tmp/missing-agent",
+        exitCode: 71,
+        stderr:
+          "sandbox-exec: execvp() of '/tmp/missing-agent' failed: No such file or directory\n",
+      }),
+      false,
+    );
+
+    assert.deepStrictEqual(
+      unwrapAgentSandboxCommand("/usr/bin/sandbox-exec", [
+        "-p",
+        "(version 1)",
+        "grok",
+        "--permission-mode",
+        "auto",
+      ]),
+      {
+        command: "grok",
+        args: ["--permission-mode", "auto"],
+        sandboxKind: "macos-seatbelt",
+      },
+    );
+    assert.deepStrictEqual(
+      unwrapAgentSandboxCommand("/usr/bin/bwrap", [
+        "--dev-bind",
+        "/",
+        "/",
+        "--",
+        "/usr/local/bin/agy",
+        "acp",
+      ]),
+      {
+        command: "/usr/local/bin/agy",
+        args: ["acp"],
+        sandboxKind: "linux-bwrap",
+      },
+    );
+    assert.deepStrictEqual(unwrapAgentSandboxCommand("grok", ["agent", "stdio"]), {
+      command: "grok",
+      args: ["agent", "stdio"],
+      sandboxKind: "none",
+    });
   });
 });

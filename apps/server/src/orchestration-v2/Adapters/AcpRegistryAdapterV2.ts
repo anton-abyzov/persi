@@ -497,9 +497,22 @@ function makeAcpRegistryRuntime(options: AcpRegistryAdapterV2Options) {
           acpRegistryMissingCommand(options, error, spawn.cwd ?? input.cwd),
         ),
       );
-      const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+      const baseRuntime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(context),
       );
+      const spawnCwd = spawn.cwd ?? input.cwd;
+      const mapMissingCommand = <A>(effect: Effect.Effect<A, EffectAcpErrors.AcpError>) =>
+        effect.pipe(
+          Effect.mapError((error) => acpRegistryMissingCommand(options, error, spawnCwd)),
+        );
+      const runtime: AcpSessionRuntime.AcpSessionRuntime["Service"] = {
+        ...baseRuntime,
+        initialize: () => mapMissingCommand(baseRuntime.initialize()),
+        start: () => mapMissingCommand(baseRuntime.start()),
+        loadSession: (sessionId) => mapMissingCommand(baseRuntime.loadSession(sessionId)),
+        resumeSession: (sessionId) => mapMissingCommand(baseRuntime.resumeSession(sessionId)),
+        forkSession: (sessionId) => mapMissingCommand(baseRuntime.forkSession(sessionId)),
+      };
       const tracked = guarded ? trackCopilotSessions(runtime, sessionIds) : runtime;
       return startupModel?.acknowledge(tracked) ?? tracked;
     });
