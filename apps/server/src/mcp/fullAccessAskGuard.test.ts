@@ -1054,5 +1054,11 @@ describe("fullAccessAskRefusal", () => {
     expect(ask("Merge PR #2282 now and ship?", [{ label: "Yes" }, { label: "No" }])?.category).toBe(
       "process_step_approval",
     );
+    expect(
+      ask("Merge PR #5? It will start charging customers.", [{ label: "Yes" }, { label: "No" }]),
+    ).toBeNull();
+    expect(
+      ask("Should I merge PR #5? Elena objected.", [{ label: "Yes" }, { label: "No" }]),
+    ).toBeNull();
   });
 });

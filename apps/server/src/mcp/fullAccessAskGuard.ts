@@ -39,7 +39,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:system settings|system preferences|tcc|privacy (?:&|and) security|privacy consent|full disk access|screen recording|accessibility permission|macos permission|native permission|os permission)\b/i,
   // New spend, billing, and payment flows (USD and non-USD).
   /\b(?:new spend|spend(?:ing)?\s+money|payment|billing|purchase|checkout|check out|subscription|invoice|budget|credit cost|credits|paid\s+(?:[a-z0-9_-]+\s+){0,2}(?:plan|tier|runner|machine|host|instance|vm|cluster|server|gpu|compute|worker|service|api|account|model|quota|usage|build|job)s?|upgrade plan)\b|[$€£¥]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|eur|gbp|dollars?|euros?|pounds?)\b|\bcosts?\s+(?:[$€£¥]|\d)/i,
-  /\bcharge\s+(?:the\s+|my\s+|a\s+)?(?:card|account|[$€£¥]|\d)/i,
+  /\bcharg(?:e|es|ing|ed)\s+(?:the\s+|my\s+|a\s+|our\s+|all\s+)?(?:card|account|customers?|users?|clients?|subscribers?|billing|[$€£¥]|\d)/i,
   // Public posts, store/registry submissions, deployments, announcements, newsletters, messages, emails, and replies to people.
   /\b(?:public posts?|social(?: media)? posts?|send(?:ing)?\s+(?:an?\s+|the\s+|these\s+|those\s+|this\s+|out\s+)?(?:emails?|mails?|messages?|dms?|slacks?|replies|reply|outreach|newsletters?|announcements?))\b/i,
   /\b(?:app\s+store|play\s+store|google\s+play|testflight|product\s+hunt|hacker\s+news|chrome\s+web\s+store|homebrew|pypi|crates\.io|docker\s+hub|npm\s+registry|release\s+announcement|launch\s+(?:reel|video|post|announcement|email)|deploy(?:ing)?\s+(?:to\s+)?prod(?:uction)?)\b/i,
@@ -69,7 +69,7 @@ const MUST_ASK_SIGNALS: ReadonlyArray<RegExp> = [
   /\b(?:another person(?:'s)?|someone else(?:'s)?\s+(?:device|machine|account|computer|phone)|physical check|only (?:a human|you) can|legal|copyright|license agreement|trademark|nda|terms of service|rights clearance)\b/i,
   // Limits, stops, pauses, holds, or declines the user or a named person/stakeholder set.
   /\b(?:you\s+(?:asked|told|ruled|instructed|set|requested|specified|said|stopped|paused|halted|cancel(?:ed|led)|aborted|declined|rejected|held|put\b[^.!?\n]{0,40}\bon\s+hold)|your\s+(?:rule|limit|instruction|constraint|ban|stop|pause|hold|decline|directive)|(?:stopped|paused|halted|cancel(?:ed|led)|declined)\s+by\s+(?:you|the\s+user)|per\s+your|outright\s+ban)\b/i,
-  /\b(?:asked\s+(?:us\s+|me\s+)?to\s+(?:hold|wait|pause|stop|delay|block|defer|keep\b[^.!?\n]{0,30}\bon\s+hold)|put\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy))\s+on\s+hold|requested\s+(?:a\s+)?(?:hold|pause|delay)|wants?\s+to\s+(?:review|approve|check|sign\s+off)\s+(?:it\s+|this\s+)?(?:first|before)|told\s+(?:us|me)\s+(?:not\s+to|to\s+(?:hold|wait|pause|stop))|objected\s+to|blocked\s+by\s+(?!gate\s+\d+\b)[a-z])\b/i,
+  /\b(?:asked\s+(?:us\s+|me\s+)?to\s+(?:hold|wait|pause|stop|delay|block|defer|keep\b[^.!?\n]{0,30}\bon\s+hold)|put\s+(?:it|this|that|the\s+(?:pr|pull\s+request|merge|release|branch|deploy))\s+on\s+hold|requested\s+(?:a\s+)?(?:hold|pause|delay)|wants?\s+to\s+(?:review|approve|check|sign\s+off)\s+(?:it\s+|this\s+)?(?:first|before)|told\s+(?:us|me)\s+(?:not\s+to|to\s+(?:hold|wait|pause|stop))|objected(?:\s+to)?\b|raised\s+(?:an?\s+)?objection\b|blocked\s+by\s+(?!gate\s+\d+\b)[a-z])\b/i,
 ];
 
 // First-person permission framing (excludes "should we" so product/UX design questions

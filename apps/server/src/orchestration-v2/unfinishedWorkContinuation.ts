@@ -11,6 +11,7 @@ import {
   type ThreadPullRequestLink,
 } from "@specweave-studio/contracts";
 import { UNFINISHED_WORK_CONTINUATION_MESSAGE_PREFIX } from "@specweave-studio/shared/projectAttention";
+import { reportWaitReason } from "@specweave-studio/shared/reportDocument";
 import { visibleThreadPullRequests } from "@specweave-studio/shared/threadPullRequests";
 
 import { boardStatus } from "../project/IncrementCopies.ts";

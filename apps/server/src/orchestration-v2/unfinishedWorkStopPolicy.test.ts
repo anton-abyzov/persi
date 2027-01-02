@@ -782,4 +782,93 @@ describe("unfinishedWorkStopPolicy and Round 10 regressions", () => {
       false,
     );
   });
+
+  it("handles wait-type reportedBlocker, keep/use/note-that pauses and handoffs, relative-clause descriptions, and not-complete admissions (review round 14)", () => {
+    // Non-decision wait-type reportedBlocker uses reportWaitReason cleanly and suppresses continuation.
+    expect(
+      decideUnfinishedWorkContinuation({
+        thread: baseThread,
+        shell: { ...baseShell, reportedBlocker: "Waiting for CI to finish." },
+        runs: [{ id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" }],
+        messages: [personMessage("msg-1", "Implement increment 2143.")],
+        subagents: [],
+        completedRunId: "run-1",
+        completedRunTurnItems: [{ type: "file_change" }],
+        completedAssistantText: "Waiting for CI.",
+        defersToParent: false,
+        increment: threeTaskIncrement(),
+      }),
+    ).toBeNull();
+
+    // Pause, hold, or ownership follow-ups starting with "Keep", "Use", or "Note that" suppress increment continuation.
+    for (const pauseOrHandoff of [
+      "Keep the work paused",
+      "Keep this paused until Monday",
+      "Please keep everything on hold",
+      "Note that Bob takes this increment now",
+      "Use the blue logo, and leave increment 2143 to Bob",
+    ]) {
+      expect(
+        decideUnfinishedWorkContinuation({
+          thread: baseThread,
+          shell: baseShell,
+          runs: [
+            { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+            { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+          ],
+          messages: [
+            personMessage("msg-1", "Implement increment 2143.", {
+              createdAt: "2027-01-01T10:00:00.000Z",
+            }),
+            personMessage("msg-2", pauseOrHandoff, { createdAt: "2027-01-01T10:05:00.000Z" }),
+          ],
+          subagents: [],
+          completedRunId: "run-2",
+          completedRunTurnItems: [{ type: "command_execution" }],
+          completedAssistantText: "Understood, the work is paused.",
+          defersToParent: false,
+          increment: threeTaskIncrement(),
+        }),
+        `expected pause/handoff to suppress continuation: ${pauseOrHandoff}`,
+      ).toBeNull();
+    }
+
+    // "Keep T-03 for me" excludes T-03 from remaining tasks.
+    expect([...extractExcludedIncrementTaskKeys("Keep T-03 for me")]).toEqual(["task:3"]);
+    const keepForMe = decideUnfinishedWorkContinuation({
+      thread: baseThread,
+      shell: baseShell,
+      runs: [
+        { id: "run-1", ordinal: 1, status: "completed", userMessageId: "msg-1" },
+        { id: "run-2", ordinal: 2, status: "completed", userMessageId: "msg-2" },
+      ],
+      messages: [
+        personMessage("msg-1", "Implement increment 2143.", {
+          createdAt: "2027-01-01T10:00:00.000Z",
+        }),
+        personMessage("msg-2", "Keep T-03 for me", { createdAt: "2027-01-01T10:05:00.000Z" }),
+      ],
+      subagents: [],
+      completedRunId: "run-2",
+      completedRunTurnItems: [{ type: "file_change" }],
+      completedAssistantText: "Leaving T-03 for you.",
+      defersToParent: false,
+      increment: threeTaskIncrement(),
+    });
+    expect(keepForMe?.kind).toBe("increment");
+    if (keepForMe?.kind === "increment") {
+      expect(keepForMe.remainingTaskIds).toEqual(["T-02"]);
+    }
+
+    // Finished reports describing "tasks that are incomplete" are NOT unfinished-work admissions.
+    expect(
+      detectUnfinishedWorkAdmission("Tasks that are incomplete now show a grey dot.").matched,
+    ).toBe(false);
+    expect(
+      detectUnfinishedWorkAdmission("Users see a red dot for tasks that are incomplete.").matched,
+    ).toBe(false);
+
+    // "The work is not complete." IS detected as an unfinished-work admission.
+    expect(detectUnfinishedWorkAdmission("The work is not complete.").matched).toBe(true);
+  });
 });
