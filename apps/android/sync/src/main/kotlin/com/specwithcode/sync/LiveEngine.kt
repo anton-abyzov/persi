@@ -302,13 +302,16 @@ class LiveEngine(
                     // Refused after a fresh token: ask the account before showing signed out.
                     if (isSessionRefused(next.lastError)) scope.launch { connectSessionRejected() }
                     if (next.state == MachineConnection.State.CONNECTED && next.route?.issuer == ConnectAuthorizer.ISSUER) connect?.session?.setNotice(null)
-                    publish()
+                    schedulePublish()
                     sessions.machineChanged(environmentId)
                 }
             }
             jobs += scope.launch {
                 connection.socket.collectLatest { socket ->
-                    if (socket != null) settingsLive = false
+                    if (socket != null) {
+                        settingsLive = false
+                        caughtUpAt = null
+                    }
                     if (socket == null || !loadConfig(this@MachineEntry, socket)) return@collectLatest
                     coroutineScope {
                         val settings = launch { followSettings(this@MachineEntry, socket) }
@@ -876,7 +879,7 @@ class LiveEngine(
             if (!marker && entry.shell.isSynchronized) {
                 entry.caughtUpAt = Instant.now()
                 entry.answered = true
-                publish()
+                schedulePublish()
             }
             try {
                 val input = WireJson.encodeToJsonElement(
@@ -896,7 +899,7 @@ class LiveEngine(
                         entry.answered = true
                         saveShellIfDue(entry)
                     }
-                    publish()
+                    schedulePublish()
                     sessions.shellChanged(entry.environmentId)
                 }
             } catch (e: CancellationException) {
@@ -967,7 +970,7 @@ class LiveEngine(
                 entry.reconcileConfirmedSettings()
                 entry.cachedSnapshot = null
                 entry.answered = true
-                publish()
+                schedulePublish()
                 sessions.shellChanged(entry.environmentId)
             }
         } catch (e: CancellationException) {
@@ -1020,7 +1023,7 @@ class LiveEngine(
                 runCatching { registry.update(entry.environmentId) { it.copy(label = config.environment.label) } }.getOrNull()?.let { entry.record = it }
             }
         }
-        publish()
+        schedulePublish()
         // Ask this machine for the rest of its fleet, off the socket's own work.
         scope.launch { linkFleet(entry, socket) }
         return true
@@ -1055,6 +1058,10 @@ class LiveEngine(
         val status = entry.status
         val settling = entry.isSettling(now)
         val overConnect = status.state == MachineConnection.State.CONNECTED && status.route?.issuer == ConnectAuthorizer.ISSUER
+        // The connection can publish its new socket before the engine collects it. Never
+        // show that socket as caught up using a previous connection's completion marker.
+        val socket = entry.connection.socket.value
+        val caughtUp = entry.caughtUpAt.takeIf { entry.online && socket != null && socket === entry.configuredSocket.value }
         val descriptor = status.descriptor ?: entry.config?.environment
         val signedOut = entry.viaConnect && connect?.isSignedIn() == false
         // Waiting for the owner to type the code: each retry or a Reconnect would otherwise
@@ -1082,7 +1089,7 @@ class LiveEngine(
                 overConnect -> entry.connection.tokenDaysLeft()
                 else -> status.tokenDaysLeft
             },
-            isStale = entry.online && !entry.shell.isSynchronized,
+            isStale = entry.online && (caughtUp == null || !entry.shell.isSynchronized),
             viaConnect = entry.viaConnect,
             connectedViaConnect = overConnect,
             needsSignIn = signedOut,
@@ -1101,7 +1108,7 @@ class LiveEngine(
                 status.lastError is TransportException.AwaitingApproval,
             color = color,
             isSettling = settling,
-            caughtUpAt = if (entry.online) entry.caughtUpAt else null,
+            caughtUpAt = caughtUp,
             checkedAt = if (entry.online) null else connect?.session?.checkedAt?.get(entry.environmentId),
         )
     }
@@ -1126,7 +1133,11 @@ class LiveEngine(
         }
     }
 
-    /** Coalesces bursts (the settings stream, a catalog reload) into one publish after [LiveTiming.publishIntervalMillis]. */
+    /**
+     * Reduce incoming updates immediately, but rebuild the fleet once per burst. The first
+     * update starts the timer, so a busy machine cannot keep pushing the deadline back.
+     * Bootstrap and direct actions still call publishNow, which also flushes this work.
+     */
     internal fun schedulePublish() {
         if (publishJob != null) return
         publishJob = scope.launch {

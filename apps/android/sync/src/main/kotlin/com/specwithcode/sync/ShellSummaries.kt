@@ -87,11 +87,18 @@ object ShellSummaries {
      * chunk) does not map every other machine's threads again. A machine's threads are reused
      * only while every input they are built from is unchanged: its snapshot (by identity, as
      * the reducer makes a new one on every change), label, reachability, providers, the other
-     * machines' names and reachability, and the set of listed threads. Not thread-safe: use
+     * machines its rows name, and whether the destinations of handoffs are listed. Use
      * it from one lane.
      */
     class Cache {
-        internal data class MachineInfo(val displayName: String, val online: Boolean, val lastSeenAt: Instant?)
+        internal data class MachineInfo(
+            val displayName: String?,
+            val reached: Boolean?,
+            val lastSeenAt: Instant?,
+            val rosterName: String?,
+            val nickname: String?,
+            val color: com.specwithcode.wire.MachineColor?,
+        )
 
         internal class TopLevelKey(
             val snapshot: ShellSnapshot?,
@@ -102,10 +109,7 @@ object ShellSummaries {
             val providers: List<ServerProviderSummary>,
             val includeAide: Boolean,
             val directory: Map<String, MachineInfo>,
-            val listed: Set<String>,
-            val names: Map<String, String> = emptyMap(),
-            val nicknames: Map<String, String> = emptyMap(),
-            val colors: Map<String, com.specwithcode.wire.MachineColor> = emptyMap(),
+            val listed: Set<ThreadRef>,
             val settling: Boolean = false,
             /** The clock's minute: a snooze ending, a receipt expiring or a run going quiet changes a state with no shell change. */
             val minute: Long = 0,
@@ -116,24 +120,44 @@ object ShellSummaries {
                 snapshot === other.snapshot && environmentId == other.environmentId && label == other.label &&
                     online == other.online && lastSeenAt == other.lastSeenAt && includeAide == other.includeAide &&
                     providers == other.providers && directory == other.directory && listed == other.listed &&
-                    names == other.names && nicknames == other.nicknames && colors == other.colors && settling == other.settling &&
-                    minute == other.minute && filter == other.filter
+                    settling == other.settling && minute == other.minute && filter == other.filter
         }
 
-        /** [until]: when rows made with no new shell may next change with time alone; null when they will not. */
-        private class TopLevel(val key: TopLevelKey, val value: Map<String, List<ThreadSummary>>, val until: Instant?)
+        /** A clock correction may put a snooze or receipt back on the other side of its deadline. */
+        private class TopLevel(
+            val key: TopLevelKey,
+            val value: Map<String, List<ThreadSummary>>,
+            val computedAt: Instant,
+            val until: Instant?,
+        ) {
+            fun validAt(now: Instant) = now >= computedAt && (until == null || now < until)
+        }
 
-        private class Listed(val snapshot: ShellSnapshot?, val ids: List<String>)
+        // Remember absent peers and hidden destinations too. Their first appearance changes
+        // placement or hides a handoff source even if the source snapshot never changes.
+        internal class References(val snapshot: ShellSnapshot, environmentId: String) {
+            val machines = mutableSetOf(environmentId)
+            val handoffs = mutableSetOf<ThreadRef>()
+
+            init {
+                for (thread in snapshot.threads) {
+                    thread.ownerMachineId?.let { machines += it }
+                    thread.executionMachineId?.let { machines += it }
+                    val move = thread.movedTo ?: continue
+                    if (!move.isHandoff) continue
+                    val destination = move.environmentId ?: environmentId
+                    machines += destination
+                    handoffs += ThreadRef(destination, move.threadId)
+                }
+            }
+        }
 
         private val topLevel = HashMap<String, TopLevel>()
-        private val listed = HashMap<String, Listed>()
+        private val references = HashMap<String, References>()
 
-        internal fun listedIds(machine: Machine): List<String> {
-            listed[machine.environmentId]?.takeIf { it.snapshot === machine.snapshot }?.let { return it.ids }
-            val ids = (machine.snapshot?.threads ?: emptyList()).map { "${machine.environmentId}/${it.id}" }
-            listed[machine.environmentId] = Listed(machine.snapshot, ids)
-            return ids
-        }
+        internal fun references(id: String, snapshot: ShellSnapshot): References =
+            references[id]?.takeIf { it.snapshot === snapshot }
+                ?: References(snapshot, id).also { references[id] = it }
 
         internal fun topLevel(
             key: TopLevelKey,
@@ -141,8 +165,8 @@ object ShellSummaries {
             until: () -> Instant?,
             compute: () -> Map<String, List<ThreadSummary>>,
         ): Map<String, List<ThreadSummary>> {
-            topLevel[key.environmentId]?.takeIf { it.key.matches(key) && (it.until == null || now < it.until) }?.let { return it.value }
-            return compute().also { topLevel[key.environmentId] = TopLevel(key, it, until()) }
+            topLevel[key.environmentId]?.takeIf { it.key.matches(key) && it.validAt(now) }?.let { return it.value }
+            return compute().also { topLevel[key.environmentId] = TopLevel(key, it, now, until()) }
         }
 
         /**
@@ -156,7 +180,7 @@ object ShellSummaries {
         /** Forgets machines that are gone. */
         internal fun retain(environmentIds: Set<String>) {
             topLevel.keys.retainAll(environmentIds)
-            listed.keys.retainAll(environmentIds)
+            references.keys.retainAll(environmentIds)
         }
     }
 
@@ -229,25 +253,32 @@ object ShellSummaries {
         }
         data class Visible(val machine: Machine, val projects: List<ProjectShell>, val filter: ProjectFilter)
         val visible = mutableListOf<Visible>()
-        val listed = mutableSetOf<String>()
         for (machine in known) {
             val snapshot = machine.snapshot ?: continue
             if (machine.environmentId in listedIds) {
                 val personalIds = if (includeAide) emptySet() else snapshot.projects.filter { it.isPersonal }.map { it.id }.toSet()
                 visible += Visible(machine, snapshot.projects, ProjectFilter.Excluding(personalIds))
-                // Every listed machine's thread counts, so a handoff to it hides its source.
-                listed += cache?.listedIds(machine) ?: snapshot.threads.map { "${machine.environmentId}/${it.id}" }
             } else {
                 if (links.isEmpty()) continue
                 val projects = snapshot.projects.filter { project -> linkedId(project, machine)?.let { it in links } == true }
                 if (projects.isEmpty()) continue
                 val filter = ProjectFilter.Only(projects.map { it.id }.toSet())
                 visible += Visible(machine, projects, filter)
-                for (thread in snapshot.threads) if (filter.includes(thread.projectId)) listed += "${machine.environmentId}/${thread.id}"
             }
         }
-        val directoryInfo = if (cache == null) emptyMap() else {
-            directory.mapValues { (_, m) -> Cache.MachineInfo(m.displayName, m.reached, m.lastSeenAt) }
+        // Only handoffs need a thread index. Build one for each destination on demand.
+        // A fully listed machine counts every destination, even in a hidden personal project.
+        val destinations = visible.associateBy { it.machine.environmentId }
+        val destinationIds = mutableMapOf<String, Set<String>>()
+        fun isListed(ref: ThreadRef): Boolean {
+            val target = destinations[ref.environmentId] ?: return false
+            val ids = destinationIds.getOrPut(ref.environmentId) {
+                val full = ref.environmentId in listedIds
+                target.machine.snapshot?.threads.orEmpty().asSequence()
+                    .filter { full || target.filter.includes(it.projectId) }
+                    .map { it.id }.toSet()
+            }
+            return ref.threadId in ids
         }
         val seats = mutableListOf<AideLink.Seat>()
         val copies = mutableListOf<LinkedCopy>()
@@ -256,11 +287,16 @@ object ShellSummaries {
 
         for ((machine, records, filter) in visible) {
             val snapshot = machine.snapshot ?: continue
-            val compute = { topLevelThreads(machine, directory, listed, names, nicknames, now, colors) { filter.includes(it) } }
+            val compute = { topLevelThreads(machine, directory, ::isListed, names, nicknames, now, colors) { filter.includes(it) } }
             val byProject = if (cache == null) compute() else {
+                val refs = cache.references(machine.environmentId, snapshot)
+                val peers = refs.machines.associateWith { id ->
+                    val peer = directory[id]
+                    Cache.MachineInfo(peer?.displayName, peer?.reached, peer?.lastSeenAt, names[id], nicknames[id], colors[id])
+                }
                 val key = Cache.TopLevelKey(
                     snapshot, machine.environmentId, machine.label, machine.online, machine.lastSeenAt, machine.providers,
-                    includeAide, directoryInfo, listed, names, nicknames, colors, machine.isSettling, now.epochSecond / 60, filter,
+                    includeAide, peers, refs.handoffs.filterTo(mutableSetOf(), ::isListed), machine.isSettling, now.epochSecond / 60, filter,
                 )
                 // An unreachable machine's threads read Unknown or Resolved whatever the time.
                 val until = { if (machine.reached) ThreadStatusEngine.nextChange(snapshot.threads, now) else null }
@@ -271,7 +307,7 @@ object ShellSummaries {
                 if (project.deletedAt != null) continue
                 if (project.isPersonal && !includeAide) continue
                 val ref = ProjectRef(machine.environmentId, project.id)
-                val threads = sortThreads(byProject[project.id] ?: emptyList())
+                val threads = byProject[project.id].orEmpty()
                 threadsByProject[ref] = threads
                 var summary = projectSummary(project, machine.environmentId, machine.displayName, machine.online, threads, machine.isSettling, colors[machine.environmentId])
                 when {
@@ -300,10 +336,10 @@ object ShellSummaries {
                 val snapshot = machine.snapshot ?: continue
                 val personalIds = snapshot.projects.filter { it.isPersonal && it.deletedAt == null }.map { it.id }.toSet()
                 if (personalIds.isEmpty()) continue
-                val byProject = topLevelThreads(machine, directory, listed, names, nicknames, now, colors) { it in personalIds }
+                val byProject = topLevelThreads(machine, directory, ::isListed, names, nicknames, now, colors) { it in personalIds }
                 for (project in snapshot.projects) {
                     if (project.id !in personalIds) continue
-                    val threads = sortThreads(byProject[project.id] ?: emptyList())
+                    val threads = byProject[project.id].orEmpty()
                     val summary = projectSummary(project, machine.environmentId, machine.displayName, machine.online, threads, machine.isSettling, colors[machine.environmentId])
                         .copy(machineAwaiting = machine.isAwaiting)
                     seats += AideLink.Seat(project, summary, threads, machine.lastSeenAt, machine.canOperate, listed = false)
@@ -356,7 +392,7 @@ object ShellSummaries {
     internal fun topLevelThreads(
         machine: Machine,
         directory: Map<String, Machine>,
-        listed: Set<String>,
+        isListed: (ThreadRef) -> Boolean,
         names: Map<String, String> = emptyMap(),
         nicknames: Map<String, String> = emptyMap(),
         now: Instant = Instant.now(),
@@ -369,7 +405,7 @@ object ShellSummaries {
         val shown = snapshot.threads.filter { thread ->
             if (!include(thread.projectId) || !isTopLevel(thread, coordinatorIds)) return@filter false
             val next = thread.movedTo
-            !(next != null && next.isHandoff && "${next.environmentId ?: machine.environmentId}/${next.threadId}" in listed)
+            !(next != null && next.isHandoff && isListed(ThreadRef(next.environmentId ?: machine.environmentId, next.threadId)))
         }
         // A state and a failure time read the machine's other threads too (subagents, peers, the
         // coordinator), so every shell goes in, not only the listed ones.
@@ -392,6 +428,8 @@ object ShellSummaries {
                 )
             byProject.getOrPut(thread.projectId) { mutableListOf() } += summary
         }
+        // The order depends only on the rows. Reuse the sorted lists on cache hits.
+        byProject.values.forEach { it.sortWith(threadOrder) }
         return byProject
     }
 
@@ -675,9 +713,10 @@ object ShellSummaries {
     }
 
     /** Pinned first, then most recently updated. */
-    fun sortThreads(threads: List<ThreadSummary>): List<ThreadSummary> = threads.sortedWith(
-        compareBy<ThreadSummary> { !it.isPinned }.thenByDescending { it.updatedAt }.thenBy { it.ref.environmentId }.thenBy { it.ref.threadId },
-    )
+    private val threadOrder = compareBy<ThreadSummary> { !it.isPinned }.thenByDescending { it.updatedAt }
+        .thenBy { it.ref.environmentId }.thenBy { it.ref.threadId }
+
+    fun sortThreads(threads: List<ThreadSummary>): List<ThreadSummary> = threads.sortedWith(threadOrder)
 
     // Threads
 

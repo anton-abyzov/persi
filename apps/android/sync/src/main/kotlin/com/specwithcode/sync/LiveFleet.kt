@@ -135,7 +135,7 @@ internal suspend fun LiveEngine.markHome(environmentId: String) {
     if (environmentId in fleetHome || environmentId in fleetRemoved || machines[environmentId] == null) return
     fleetHome += environmentId
     fleetCache?.let { cache -> withContext(Dispatchers.IO) { cache.addHome(environmentId) } }
-    publish()
+    schedulePublish()
 }
 
 /**
@@ -214,7 +214,7 @@ internal suspend fun LiveEngine.linkFleet(entry: LiveEngine.MachineEntry, socket
         if (linked) {
             // Machines just linked are known now, so a Tailscale one becomes home at once.
             for (home in LiveEngine.homeFromRoster(roster, fleetHome)) markHome(home)
-            publish()
+            schedulePublish()
         }
     } finally {
         fleetLinking = false
@@ -292,7 +292,7 @@ private suspend fun LiveEngine.rememberRoster(roster: PhoneRoster) {
     if (names.none { (id, label) -> fleetNames[id] != label }) return
     fleetNames = fleetNames + names
     fleetCache?.let { cache -> withContext(Dispatchers.IO) { cache.setLabels(names) } }
-    publish()
+    schedulePublish()
 }
 
 /** Every machine's nickname, merged from all the machines' settings. */
