@@ -10,10 +10,12 @@ import {
 import { STUDIO_CODE_ORCHESTRATION_INSTRUCTIONS } from "../../provider/StudioOrchestrationInstructions.ts";
 import { ADVISOR_GUIDANCE } from "@specweave-studio/shared/advisor";
 import {
+  PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX,
   PI_STUDIO_MCP_EXTENSION_SOURCE,
   STUDIO_MCP_BEARER_ENV,
   STUDIO_MCP_URL_ENV,
   STUDIO_PI_ADVISOR_GUIDANCE_ENV,
+  STUDIO_PI_AGENT_INSTRUCTIONS_ENV,
   STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV,
   STUDIO_PI_RESPONSE_STYLE_ENV,
   PI_FULL_ACCESS_DECISIONS_ARGUMENT,
@@ -113,6 +115,68 @@ describe("Pi response style", () => {
     await set("concise");
     assert.include(prompt(), STUDIO_CONCISE_RESPONSE_STYLE_INSTRUCTIONS);
     assert.notInclude(prompt(), "<decisions>");
+  });
+
+  it("injects agentInstructions with and without MCP, scrubs process.env, and updates mid-session", async () => {
+    const cases = [
+      { name: "without-mcp", mcpEnv: {} },
+      {
+        name: "with-mcp",
+        mcpEnv: {
+          [STUDIO_MCP_URL_ENV]: "http://127.0.0.1:43123/mcp",
+          [STUDIO_MCP_BEARER_ENV]: "test-token",
+        },
+      },
+    ] as const;
+
+    for (const testCase of cases) {
+      const env: Record<string, string> = {
+        ...testCase.mcpEnv,
+        [STUDIO_PI_RESPONSE_STYLE_ENV]: "concise",
+        [STUDIO_PI_RESPONSE_STYLE_COMMAND_ENV]: "set-style",
+        [STUDIO_PI_AGENT_INSTRUCTIONS_ENV]: "Initial global rule",
+      };
+      const handlers = await loadHandlers(env);
+      assert.isUndefined(env[STUDIO_PI_AGENT_INSTRUCTIONS_ENV], testCase.name);
+      const hook = handlers.get("before_agent_start") as unknown as (event: {
+        systemPrompt: string;
+      }) => { systemPrompt: string };
+      const set = handlers.get("/set-style") as unknown as (args: string) => Promise<void>;
+      const prompt = () => hook({ systemPrompt: "PI_BASE" }).systemPrompt;
+
+      assert.include(
+        prompt(),
+        "<agent_instructions>\nInitial global rule\n</agent_instructions>",
+        testCase.name,
+      );
+
+      // Style-only update preserves existing agentInstructions.
+      await set("detailed");
+      assert.include(
+        prompt(),
+        "<agent_instructions>\nInitial global rule\n</agent_instructions>",
+        testCase.name,
+      );
+      assert.include(prompt(), STUDIO_DETAILED_RESPONSE_STYLE_INSTRUCTIONS, testCase.name);
+
+      // Multiline, unicode, and literal percent signs round-trip cleanly without re-populating env.
+      const updated = "Line 1: Colab first 100% (%20 literal)\nLine 2: Higgsfield ≥ 50 credits";
+      await set(
+        `concise ${PI_FULL_ACCESS_DECISIONS_ARGUMENT} ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}${encodeURIComponent(updated)}`,
+      );
+      assert.isUndefined(env[STUDIO_PI_AGENT_INSTRUCTIONS_ENV], testCase.name);
+      assert.include(
+        prompt(),
+        `<agent_instructions>\n${updated}\n</agent_instructions>`,
+        testCase.name,
+      );
+      assert.notInclude(prompt(), "Initial global rule", testCase.name);
+      assert.include(prompt(), "<decisions>", testCase.name);
+
+      // Empty instructions token clears the block.
+      await set(`concise ${PI_AGENT_INSTRUCTIONS_ARGUMENT_PREFIX}`);
+      assert.notInclude(prompt(), "<agent_instructions>", testCase.name);
+    }
   });
 });
 

@@ -310,6 +310,85 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       });
     }),
   );
+
+  it.effect("applies global instructions across projects and chats on new and resumed turns", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const now = yield* DateTime.now;
+      const chatsProjectId = ProjectId.make("chats");
+      const targets = [
+        {
+          name: "with-override",
+          thread: makeThread({ now, worktreePath: null, projectId }),
+          hasOverride: true,
+        },
+        {
+          name: "scratch",
+          thread: makeThread({ now, worktreePath: null, projectId: scratchProjectId }),
+          hasOverride: false,
+        },
+        {
+          name: "personal",
+          thread: makeThread({ now, worktreePath: null, projectId: personalProjectId }),
+          hasOverride: false,
+        },
+        {
+          name: "chats",
+          thread: makeThread({ now, worktreePath: null, projectId: chatsProjectId }),
+          hasOverride: false,
+        },
+      ] as const;
+
+      // Initial turn across every project/chat receives the global rule.
+      for (const target of targets) {
+        const resolved = yield* policy.resolve({ thread: target.thread, modelSelection });
+        assert.include(resolved.agentInstructions ?? "", "Environment rule", target.name);
+        assert.include(
+          resolved.agentInstructions ?? "",
+          liveDatabaseInstructions(currentCliName()),
+          target.name,
+        );
+        if (target.hasOverride) {
+          assert.include(resolved.agentInstructions ?? "", "Project rule", target.name);
+        } else {
+          assert.notInclude(resolved.agentInstructions ?? "", "Project rule", target.name);
+        }
+      }
+
+      // Updating global instructions updates resumed turns across every project/chat.
+      yield* settings.updateSettings({ agentInstructions: "Updated global compute rule" });
+      try {
+        for (const target of targets) {
+          const resumed = yield* policy.resolve({ thread: target.thread, modelSelection });
+          assert.include(
+            resumed.agentInstructions ?? "",
+            "Updated global compute rule",
+            `resumed:${target.name}`,
+          );
+          assert.notInclude(
+            resumed.agentInstructions ?? "",
+            "Environment rule",
+            `resumed:${target.name}`,
+          );
+          assert.include(
+            resumed.agentInstructions ?? "",
+            liveDatabaseInstructions(currentCliName()),
+            `resumed:${target.name}`,
+          );
+          if (target.hasOverride) {
+            assert.include(
+              resumed.agentInstructions ?? "",
+              "Project rule",
+              `resumed:${target.name}`,
+            );
+          }
+        }
+      } finally {
+        yield* settings.updateSettings({ agentInstructions: "Environment rule" });
+      }
+    }),
+  );
   it.effect("uses the project root for local-checkout threads", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;

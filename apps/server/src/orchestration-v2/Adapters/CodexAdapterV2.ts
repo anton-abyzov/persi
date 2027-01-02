@@ -868,6 +868,7 @@ export function buildCodexTurnStartParams(input: {
             input.runtimePolicy.interactionMode,
             takesRecommendedOptions(input.runtimePolicy),
           );
+    const agentInstructions = input.runtimePolicy.agentInstructions?.trim() ?? "";
     const additionalContext =
       input.hasStudioMcp === true
         ? buildCodexAdditionalContext(
@@ -886,18 +887,30 @@ export function buildCodexTurnStartParams(input: {
             },
           )
         : // RuntimePolicy.resolve always sets a style, so a live turn never skips this.
-          input.runtimePolicy.responseStyle === undefined
+          input.runtimePolicy.responseStyle === undefined && agentInstructions.length === 0
           ? undefined
           : {
-              studio_code_runtime: {
-                kind: "application" as const,
-                value: [
-                  responseStyleInstructions(input.runtimePolicy.responseStyle),
-                  ...(takesRecommendedOptions(input.runtimePolicy)
-                    ? [STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS]
-                    : []),
-                ].join("\n\n"),
-              },
+              ...(agentInstructions.length > 0
+                ? {
+                    studio_code_agent_instructions: {
+                      kind: "application" as const,
+                      value: agentInstructions,
+                    },
+                  }
+                : {}),
+              ...(input.runtimePolicy.responseStyle === undefined
+                ? {}
+                : {
+                    studio_code_runtime: {
+                      kind: "application" as const,
+                      value: [
+                        responseStyleInstructions(input.runtimePolicy.responseStyle),
+                        ...(takesRecommendedOptions(input.runtimePolicy)
+                          ? [STUDIO_FULL_ACCESS_DECISIONS_INSTRUCTIONS]
+                          : []),
+                      ].join("\n\n"),
+                    },
+                  }),
             };
     const collaborationMode: CodexSchema.ClientRequest__CollaborationMode | undefined =
       input.runtimePolicy.interactionMode !== "plan" && developerInstructions === undefined
