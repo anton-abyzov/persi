@@ -11,12 +11,14 @@ import com.specwithcode.android.app.ConnectSignIn
 import com.specwithcode.android.app.InMemorySettingsStore
 import com.specwithcode.sync.ChatTarget
 import com.specwithcode.sync.ThreadRef
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -26,6 +28,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -139,6 +142,46 @@ class AccountDraftsTest {
         app.composerDrafts.update(other) { it.copy(text = "new words") }
         advanceUntilIdle()
         assertEquals(mapOf<ChatTarget, String>(other to "new words"), saved())
+    }
+
+    /**
+     * The session ended before launch, and its sign-out (the app graph's onSignedOut, on the
+     * engine's thread) lands while the view model is being built: after the drafts started over,
+     * before the view model looked at the sign-out count. Here it runs at that very point, inside
+     * the first read of the saved sign-in, with the main thread starting coroutines in place as
+     * the phone's does.
+     */
+    @Test fun aSignOutThatFinishesWhileTheAppStartsNeverStopsLaterDraftsFromBeingSaved() = runTest(dispatcher) {
+        Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
+        val inPlace = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
+        }
+        val shared = ComposerDraftStore(file())
+        shared.save(mapOf(release to "token=abc123"))
+        val connect = object : ConnectSignIn {
+            var signedOut = false
+            override val isSignedIn: Boolean
+                get() {
+                    if (!signedOut) shared.forget()
+                    signedOut = true
+                    return false
+                }
+
+            override suspend fun signIn(): Result<Unit> = Result.success(Unit)
+
+            override suspend fun signOut() = Unit
+        }
+        val app = ViewModelProvider.create(
+            store,
+            viewModelFactory { initializer { AppViewModel(AppSessionHolder(InMemorySettingsStore(), scopeFactory = { CoroutineScope(dispatcher) }, fixtureDelays = false), InMemorySettingsStore(), connect, io = inPlace, draftStore = shared) } },
+        )[AppViewModel::class]
+        advanceUntilIdle()
+        assertEquals(1, shared.forgets.value, "the sign-out ran while the view model was built")
+        val other = ChatTarget.Thread(ThreadRef("env-studio-mac", "t-other"))
+        app.composerDrafts.update(other) { it.copy(text = "new words") }
+        advanceUntilIdle()
+        assertEquals(mapOf<ChatTarget, String>(other to "new words"), saved(), "words typed after the sign-out are saved, and nothing from before it")
+        assertEquals("", app.composerDrafts[release].text, "nothing from before the sign-out comes back")
     }
 
     @Test fun removingTheLastMachineForgetsItsDrafts() = runTest(dispatcher) {
