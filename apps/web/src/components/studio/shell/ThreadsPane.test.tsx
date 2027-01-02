@@ -577,17 +577,19 @@ describe("waiting threads a machine filter hides", () => {
       hasPendingUserInput: true,
     }) as unknown as EnvironmentThreadShell;
   const threads = [limitStop, asking("q1"), asking("q2")];
-  const attention = aggregateProjectAttention({
-    members: ["host", "env-m4"].map((environmentId) => ({
-      environmentId,
-      projectId: "aide",
-      coordinatorThreadId: "coordinator",
-      freshness: "live" as const,
-      includeUserRoots: true,
-    })),
-    roots: threads,
-    threads,
-  });
+  const attentionFor = (rows: EnvironmentThreadShell[]) =>
+    aggregateProjectAttention({
+      members: ["host", "env-m4"].map((environmentId) => ({
+        environmentId,
+        projectId: "aide",
+        coordinatorThreadId: "coordinator",
+        freshness: "live" as const,
+        includeUserRoots: true,
+      })),
+      roots: rows,
+      threads: rows,
+    });
+  const attention = attentionFor(threads);
 
   it("names where the rest wait, counts them on the chip and lists them on one press", async () => {
     expect(attention.count).toBe(3);
@@ -618,16 +620,23 @@ describe("waiting threads a machine filter hides", () => {
   });
 
   it("shows every counted request when a search and a machine filter overlap", async () => {
+    // Six search matches, one more request on this machine and one on another.
+    const rows = [
+      limitStop,
+      ...Array.from({ length: 6 }, (_, index) => asking(String(index))),
+      { ...asking("extra"), title: "Another request" },
+    ];
+    const requests = attentionFor(rows);
     localStorage.setItem(
       "studio:project-threads-machine:v1",
-      JSON.stringify({ "host:aide": "host" }),
+      JSON.stringify({ "host:aide": "env-m4" }),
     );
     localStorage.setItem("studio:project-threads-folded:v1", JSON.stringify(["Needs you"]));
-    let query = "Stopped";
+    let query = "Question";
     const draw = () =>
-      render(false, threads, false, {
+      render(false, rows, false, {
         machineLabels: labels,
-        attention,
+        attention: requests,
         query,
         onQueryChange: (value) => {
           query = value;
@@ -636,12 +645,14 @@ describe("waiting threads a machine filter hides", () => {
     await draw();
     const shown = () => container.querySelectorAll("[data-attention]").length;
     const reveal = container.querySelector<HTMLButtonElement>("[data-waiting-elsewhere]")!;
-    expect(shown()).toBe(1);
-    expect(Number(reveal.dataset.waitingElsewhere)).toBe(attention.count - shown());
+    expect(shown()).toBe(6);
+    const summary = container.querySelector(".sws-threads-head [role=status]")!.textContent;
+    expect(summary).not.toContain("6 on m4");
+    expect(Number(reveal.dataset.waitingElsewhere)).toBe(requests.count - shown());
 
     await act(async () => reveal.click());
     await draw();
-    expect(shown()).toBe(attention.count);
+    expect(shown()).toBe(requests.count);
     expect(container.querySelector("[data-waiting-elsewhere]")).toBeNull();
   });
 

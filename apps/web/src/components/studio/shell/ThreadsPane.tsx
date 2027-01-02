@@ -849,8 +849,13 @@ export function ThreadsPane(props: {
     asks.remote.length +
     (shownGroups.find((entry) => entry.group === "Needs you")?.threads.length ?? 0) +
     asks.coordinators.length;
+  // A filtered subset is not the number of requests on the machine.
+  const machineOnly =
+    machineFilter !== null && activeMenuFilters === 0 && !searching && !showUnplannedOnly;
   const shownWaiting =
-    filteredMachine === null ? undefined : { label: filteredMachine, count: shownWaitingCount };
+    machineOnly && filteredMachine !== null
+      ? { label: filteredMachine, count: shownWaitingCount }
+      : undefined;
   // What the filters leave out of the count, where it waits, and one press to list it.
   const waitingElsewhere =
     anyFilter && props.attention && !props.unattended
@@ -862,7 +867,7 @@ export function ThreadsPane(props: {
           machineLabel: (machineId) =>
             machineRow.find((choice) => choice.machineId === machineId)?.label ??
             machineNames.name(machineId),
-          machineOnly: activeMenuFilters === 0,
+          machineOnly,
         })
       : null;
   const rowActions = useThreadRowActions({
@@ -1106,6 +1111,12 @@ export function ThreadsPane(props: {
                 setQuery("");
                 setUnplannedOnly(false);
                 setGroupFolded("Needs you", false);
+                // Clearing Find restores paging. Keep every current request in view.
+                const count =
+                  grouped.find((entry) => entry.group === "Needs you")?.threads.length ?? 0;
+                if (count > (limits["Needs you"] ?? THREAD_GROUP_PAGE)) {
+                  setLimits((previous) => ({ ...previous, "Needs you": count }));
+                }
                 if (viewMode !== "list") setViewMode("list");
               }}
             >
